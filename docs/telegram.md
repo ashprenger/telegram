@@ -59,6 +59,7 @@ io.run();
 | `telegram/api.hpp` | `api` — Bot API methods, generic `async_call`/`async_call_multipart` |
 | `telegram/http_server.hpp` | `http_server` — routes, static files, request/response helpers |
 | `telegram/bot.hpp` | `bot` — handlers, long polling, webhook attachment, middleware, callback filters, context helpers |
+| `telegram/screen_session.hpp` | `screen_session_manager` — ephemeral live-menu sessions (one message per chat, disappearing buttons, per-chat serialized actor) |
 | `telegram/files.hpp` | `file_source` (`from_path`, `from_data`, MIME guessing) for uploads |
 | `telegram/args.hpp` | `parse_mode`, `chat_ref`, named `*_args` structs, `link_preview_options`, `reply_parameters`, `upload_media` |
 | `telegram/builders.hpp` | fluent keyboard/inline-result builders and callback_data validation |
@@ -310,6 +311,39 @@ a one-shot handler for the next non-command message; `waiting(chat_id)`, `cancel
 `on_error(method, code, description, parameters)`, `on_http(method, raw_handler)`, `on_file(path, content)`,
 `start(cb(error, port))`, `stop()`, `base_url()`, `client_options()`, `make_api(executor)`, `make_bot(executor)`,
 `recorded()`, `recorded(method)`, `request_count(method)`, `clear_records()`.
+
+### Ephemeral screen sessions (`screen_session.hpp`)
+
+`screen_session_manager` implements the "disappearing buttons" pattern on top of the asynchronous `api`: every chat
+has one live inline-keyboard message, and showing the next screen deletes the previous one first. A per-chat strand
+and FIFO task queue serialize UI operations, so `delete_menu()`, `send_message()` and `show_menu()` keep the order in
+which they were called, while different chats stay independent.
+
+```cpp
+auto ui = screen_session_manager::create(io.get_executor(), my_bot->api_client(),
+    screen_session_options{.replace_delay = std::chrono::milliseconds(500),
+                           .on_error = [](const error& e) { std::cerr << e.message() << '\n'; }});
+
+screen view;
+view.title = "Main menu";
+view.add_row({screen_button::callback("__help__", "Help"), screen_button::callback("back", "Back")});
+ui->show_menu(chat_id, std::move(view));
+```
+
+* `screen` — title plus rows of `screen_button{key, text}`; `key` is the stable `callback_data` (1..64 bytes,
+  validated by `show_menu`), `text` is the visible label. An empty rows list sends a prompt without a keyboard.
+* `show_menu(chat_id, screen, options)` — deletes the live menu, waits the replace delay (500 ms by default,
+  overridable per call or with `0 ms`) and sends the new screen. Consecutive shows are coalesced; a render that
+  becomes stale while waiting is dropped for the newest screen.
+* `delete_menu(chat_id)` — removes the live menu; `delete_message(chat_id, message_id)` — removes a stray user
+  message in the same ordered queue (errors are ignored).
+* `send_message(chat_id, text, options, cb)` — text message serialized with the menu operations.
+* `reset(chat_id)` — starts a new epoch for `/start`: cancels queued/in-flight screens and deletes the live menu.
+* `stop()` — stops all workers and cancels pending delays; `live_message_id(chat_id)` returns the current menu id.
+
+Navigation stacks, roles/rights, input prompts and action callbacks stay in the application (they build and react to
+screens); `tests/screen_session_test.cpp` covers the ordering, coalescing, reset and error-reporting guarantees on the
+in-process mock Bot API.
 
 ## Tests and examples (updated)
 

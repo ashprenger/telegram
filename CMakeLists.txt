@@ -125,6 +125,7 @@ if (ASHPRENGER_BUILD_TELEGRAM AND ASHPRENGER_BUILD_STREAMS)
             include/ashprenger/telegram/mini_app.hpp
             include/ashprenger/telegram/mini_app_http.hpp
             include/ashprenger/telegram/mock_bot_api.hpp
+            include/ashprenger/telegram/screen_session.hpp
             include/ashprenger/telegram/sync.hpp
             include/ashprenger/telegram/types.hpp
             include/ashprenger/telegram/user_cache.hpp)
@@ -204,6 +205,10 @@ if (ASHPRENGER_BUILD_TESTS)
         add_executable(telegram_extras_test tests/telegram_extras_test.cpp)
         target_link_libraries(telegram_extras_test PRIVATE ashprenger::telegram Threads::Threads)
         add_test(NAME telegram_extras_unit COMMAND telegram_extras_test)
+
+        add_executable(screen_session_test tests/screen_session_test.cpp)
+        target_link_libraries(screen_session_test PRIVATE ashprenger::telegram Threads::Threads)
+        add_test(NAME screen_session_unit COMMAND screen_session_test)
     endif ()
 
     # The stream is tested on the loopback only: no network, no external server. One of the tests puts the stream on a

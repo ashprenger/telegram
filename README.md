@@ -35,6 +35,8 @@ An asynchronous Telegram Bot API client, update dispatcher and Mini App backend 
   traversal protection, streaming) and an HTTP/1.1(S) client with a keep-alive pool, chunked decoding and timeouts;
 * Telegram Mini Apps — `initData` validation with HMAC-SHA256 and Ed25519 third-party signatures, `mini_app::with_user`
   route guard, WebApp buttons and menu buttons, a demo frontend in `telegram/mini_app/`;
+* ephemeral screen sessions (`screen_session.hpp`) — one live inline-keyboard message per chat with serialized
+  per-chat operations ("disappearing buttons");
 * ergonomic layer — designated-initializer `*_args` structs, fluent builders, `file_source`, dialogs, localization
   catalog, user cache, generated method wrappers (`tools/generate_telegram_api.py`);
 * optional adapters — C++20 coroutines (`awaitable.hpp`) and a blocking tgbot-cpp-style API (`sync.hpp`);

@@ -26,6 +26,7 @@
 #include "telegram/http_server.hpp"      // asynchronous HTTP server for webhooks and Mini App backends
 #include "telegram/mini_app_http.hpp"    // Mini App HTTP guard and helpers
 #include "telegram/bot.hpp"              // update dispatcher, long polling, webhook attachment
+#include "telegram/screen_session.hpp"   // ephemeral live-menu sessions (disappearing buttons)
 #include "telegram/dialog.hpp"           // one-shot next-message conversations
 #include "telegram/user_cache.hpp"       // thread-safe TTL cache of users
 #include "telegram/mock_bot_api.hpp"     // public in-process mock Bot API for tests
