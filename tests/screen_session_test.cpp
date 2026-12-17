@@ -213,8 +213,10 @@ namespace {
                         "keyboard: key stays stable while text is localised");
                     check(second.get<std::string>("callback_data", "") == "back", "keyboard: back key");
                 }
-                // empty screen => no keyboard
-                env.ui->show_menu(1, screen{"Enter value", {}});
+                // empty screen => no keyboard, even when the caller supplies a stale reply_markup
+                screen_show_options prompt_options;
+                prompt_options.message.reply_markup = json::value("stale markup");
+                env.ui->show_menu(1, screen{"Enter value", {}}, prompt_options);
                 wait_until(fx.io(), [&] { return env.mock->request_count("sendMessage") == 2; }, 2000ms,
                     [&](bool ok) {
                         check(ok, "keyboard: prompt sent");
@@ -429,12 +431,116 @@ namespace {
             check(!ec, "stop: mock started");
             env.create_ui(fx.io());
             env.ui->show_menu(8, make_screen("Never", "n"));
+            auto callback_called = std::make_shared<std::atomic<bool>>(false);
+            env.ui->send_message(8, "never", send_options{}, [callback_called](const error& err, const message&) {
+                *callback_called = true;
+                check(err.code == boost::asio::error::operation_aborted, "stop: queued callback aborted");
+            });
             env.ui->stop();
-            wait_until(fx.io(), [&] { return false; }, 250ms, [&](bool) {
+            wait_until(fx.io(), [&] { return false; }, 250ms, [&, callback_called](bool) {
                 check(env.mock->request_count("sendMessage") == 0, "stop: pending screen dropped");
+                check(callback_called->load(), "stop: queued callback notified with cancellation");
                 env.mock->stop();
                 fx.finish();
             });
+        });
+        fx.run();
+    }
+
+    void test_reset_cancels_queued_callback() {
+        fixture fx;
+        mock_env env;
+        env.setup(fx.io());
+        env.pending_options.replace_delay = 150ms;
+        env.mock->start([&](const error_code& ec, std::uint16_t) {
+            check(!ec, "reset callback: mock started");
+            env.create_ui(fx.io());
+            auto callback_called = std::make_shared<std::atomic<bool>>(false);
+            env.ui->show_menu(20, make_screen("Slow", "s"));
+            env.ui->send_message(20, "pending", send_options{}, [callback_called](const error& err, const message&) {
+                *callback_called = true;
+                check(err.code == boost::asio::error::operation_aborted, "reset callback: operation_aborted code");
+                check(err.description.find("reset") != std::string::npos, "reset callback: reason mentions reset");
+            });
+            env.ui->reset(20);
+            wait_until(fx.io(), [callback_called] { return callback_called->load(); }, 2000ms, [&](bool ok) {
+                check(ok, "reset callback: invoked");
+                wait_until(fx.io(), [&] { return false; }, 250ms, [&](bool) {
+                    check(env.mock->request_count("sendMessage") == 0, "reset callback: queued messages dropped");
+                    env.ui->stop();
+                    env.mock->stop();
+                    fx.finish();
+                });
+            });
+        });
+        fx.run();
+    }
+
+    void test_new_show_wakes_stale_delay() {
+        fixture fx;
+        mock_env env;
+        env.setup(fx.io());
+        env.pending_options.replace_delay = 400ms;
+        env.mock->start([&](const error_code& ec, std::uint16_t) {
+            check(!ec, "delay: mock started");
+            env.create_ui(fx.io());
+            const auto started = std::chrono::steady_clock::now();
+            env.ui->show_menu(11, make_screen("Slow", "a"));
+            auto timer = std::make_shared<asio::steady_timer>(fx.io());
+            timer->expires_after(30ms);
+            timer->async_wait([&, timer](const error_code& timer_ec) {
+                if (timer_ec) return;
+                screen_show_options fast;
+                fast.replace_delay = 20ms;
+                env.ui->show_menu(11, make_screen("Fast", "b"), fast);
+            });
+            wait_until(fx.io(), [&] { return env.mock->request_count("sendMessage") >= 1; }, 2000ms,
+                [&, started](bool ok) {
+                    check(ok, "delay: newest screen sent");
+                    const auto elapsed =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started)
+                            .count();
+                    check(elapsed < 250, "delay: stale render woke immediately instead of waiting its delay");
+                    const auto sends = env.mock->recorded("sendMessage");
+                    check(sends.size() == 1 && sends[0].params.get<std::string>("text", "") == "Fast",
+                        "delay: only the newest screen sent");
+                    env.ui->stop();
+                    env.mock->stop();
+                    fx.finish();
+                });
+        });
+        fx.run();
+    }
+
+    void test_forget_orders_reopen() {
+        fixture fx;
+        mock_env env;
+        env.setup(fx.io());
+        env.pending_options.replace_delay = 0ms;
+        env.mock->start([&](const error_code& ec, std::uint16_t) {
+            check(!ec, "forget: mock started");
+            env.create_ui(fx.io());
+            env.ui->show_menu(77, make_screen("First", "a"));
+            wait_until(fx.io(), [&] { return env.ui->live_message_id(77) == std::optional<std::int64_t>(100); },
+                2000ms, [&](bool ok) {
+                    check(ok, "forget: first menu live");
+                    env.mock->clear_records();
+                    env.ui->forget(77);
+                    env.ui->show_menu(77, make_screen("After forget", "b"));
+                    wait_until(fx.io(), [&] { return env.ui->live_message_id(77) == std::optional<std::int64_t>(101); },
+                        2000ms, [&](bool reopened) {
+                            check(reopened, "forget: fresh state got the new menu");
+                            const auto all = env.mock->recorded();
+                            check(all.size() == 2 && all[0].method == "deleteMessage" &&
+                                  all[0].params.get<std::int64_t>("message_id", 0) == 100 &&
+                                  all[1].method == "sendMessage" &&
+                                  all[1].params.get<std::string>("text", "") == "After forget",
+                                "forget: old menu deleted before the fresh render");
+                            env.ui->stop();
+                            env.mock->stop();
+                            fx.finish();
+                        });
+                });
         });
         fx.run();
     }
@@ -450,6 +556,9 @@ int main() {
     test_reset_cancels_pending_render();
     test_errors_reported_and_deletes_ignored();
     test_stop_drops_queue();
+    test_reset_cancels_queued_callback();
+    test_new_show_wakes_stale_delay();
+    test_forget_orders_reopen();
 
     if (failures == 0) std::cout << "all screen session tests passed\n";
     else std::cout << failures << " screen session test(s) failed\n";

@@ -66,7 +66,8 @@ def parse_schema(text: str) -> list[Method]:
             optional = field_type.endswith("?")
             if optional:
                 field_type = field_type[:-1]
-            if field_type not in {"string", "int64", "int", "bool", "double", "chat_ref", "string_list", "json"}:
+            if field_type not in {"string", "int64", "int", "bool", "double", "chat_ref", "string_list", "json",
+                                  "json_array"}:
                 raise ValueError(f"Unknown type {field_type!r} for {current.name}.{field_name}")
             current.fields.append(Field(field_name, field_type, optional))
         else:
@@ -91,12 +92,13 @@ def cpp_type(field: Field) -> str:
         "chat_ref": "chat_ref",
         "string_list": "std::vector<std::string>",
         "json": "json::value",
+        "json_array": "json::array",
     }[field.type]
     if not field.optional:
         return base
-    if field.type in {"string", "bool", "string_list"}:
-        return base  # empty string / false / empty vector mean "not set"
-    if field.type == "json":
+    if field.type in {"string", "string_list"}:
+        return base  # empty string / empty vector mean "not set"
+    if field.type in {"json", "json_array"}:
         return base
     return f"std::optional<{base}>"
 
@@ -118,7 +120,8 @@ def emit_field_set(field: Field) -> str:
     if field.type == "string":
         return f'        if (!args.{name}.empty()) params.set("{name}", args.{name});'
     if field.type == "bool":
-        return f'        if (args.{name}) params.set("{name}", true);'
+        # std::optional<bool>: false is an explicit value, only std::nullopt is treated as "not set"
+        return f'        if (args.{name}) params.set("{name}", *args.{name});'
     if field.type == "string_list":
         return f'        if (!args.{name}.empty()) params.set("{name}", args.{name});'
     return f'        if (args.{name}) params.set("{name}", *args.{name});'

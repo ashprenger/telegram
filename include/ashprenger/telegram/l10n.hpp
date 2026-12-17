@@ -48,17 +48,36 @@ namespace ashprenger::telegram::l10n {
             return std::string(key);
         }
 
-        // Replaces {name} placeholders with the given values
+        // Replaces {name} placeholders in one pass; substituted values are never re-scanned for placeholders
         [[nodiscard]] std::string tr(const std::string_view language, const std::string_view key,
             const std::initializer_list<std::pair<std::string_view, std::string_view>> args) const {
-            std::string result = tr(language, key);
-            for (const auto& [name, value] : args) {
-                const std::string placeholder = "{" + std::string(name) + "}";
-                std::size_t pos = 0;
-                while ((pos = result.find(placeholder, pos)) != std::string::npos) {
-                    result.replace(pos, placeholder.size(), value);
-                    pos += value.size();
+            const std::string text = tr(language, key);
+            std::string result;
+            result.reserve(text.size());
+            std::size_t pos = 0;
+            while (pos < text.size()) {
+                const auto open = text.find('{', pos);
+                if (open == std::string::npos) {
+                    result.append(text, pos, std::string::npos);
+                    break;
                 }
+                result.append(text, pos, open - pos);
+                const auto close = text.find('}', open + 1);
+                if (close == std::string::npos) {
+                    result.append(text, open, std::string::npos);
+                    break;
+                }
+                const std::string_view name(text.data() + open + 1, close - open - 1);
+                bool replaced = false;
+                for (const auto& [arg_name, arg_value] : args) {
+                    if (arg_name == name) {
+                        result.append(arg_value);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) result.append(text, open, close - open + 1);
+                pos = close + 1;
             }
             return result;
         }

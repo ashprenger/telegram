@@ -9,7 +9,9 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,10 +25,13 @@ namespace ashprenger::telegram::detail {
 
     // HMAC-SHA256 as raw bytes (32 bytes); used for the Mini App initData hash and the Webhook secret check
     inline std::string hmac_sha256(const std::string_view key, const std::string_view data) {
+        if (key.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("hmac_sha256: key is too large");
         std::array<unsigned char, EVP_MAX_MD_SIZE> digest {};
         unsigned int length = 0;
-        HMAC(EVP_sha256(), key.data(), static_cast<int>(key.size()),
+        const unsigned char* result = HMAC(EVP_sha256(), key.data(), static_cast<int>(key.size()),
             reinterpret_cast<const unsigned char*>(data.data()), data.size(), digest.data(), &length);
+        if (!result || length == 0) throw std::runtime_error("hmac_sha256: HMAC failed");
         return std::string(reinterpret_cast<const char*>(digest.data()), length);
     }
 
@@ -164,8 +169,13 @@ namespace ashprenger::telegram::detail {
 
     // Cryptographically secure random bytes (OpenSSL RAND_bytes)
     inline std::string random_bytes(const std::size_t count) {
+        if (count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::invalid_argument("random_bytes: count is too large");
         std::string result(count, '\0');
-        if (count != 0) RAND_bytes(reinterpret_cast<unsigned char*>(result.data()), static_cast<int>(count));
+        if (count != 0 &&
+            RAND_bytes(reinterpret_cast<unsigned char*>(result.data()), static_cast<int>(count)) != 1) {
+            throw std::runtime_error("random_bytes: RAND_bytes failed");
+        }
         return result;
     }
 

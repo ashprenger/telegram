@@ -193,22 +193,24 @@ namespace ashprenger::telegram::mini_app {
             while (pos <= raw.size()) {
                 const auto amp = raw.find('&', pos);
                 const auto part = raw.substr(pos, amp == std::string_view::npos ? std::string_view::npos : amp - pos);
-                if (!part.empty()) {
-                    const auto eq = part.find('=');
-                    if (eq == std::string_view::npos) {
-                        result.error = make_error_code(errc::malformed_query);
-                        return result;
-                    }
-                    auto key = form_decode(part.substr(0, eq));
-                    auto value = form_decode(part.substr(eq + 1));
-                    if (!key || !value || key->empty()) {
-                        result.error = make_error_code(errc::malformed_query);
-                        return result;
-                    }
-                    if (!result.fields.emplace(std::move(*key), std::move(*value)).second) {
-                        result.error = make_error_code(errc::malformed_query);
-                        return result;
-                    }
+                if (part.empty()) {
+                    result.error = make_error_code(errc::malformed_query);
+                    return result;
+                }
+                const auto eq = part.find('=');
+                if (eq == std::string_view::npos) {
+                    result.error = make_error_code(errc::malformed_query);
+                    return result;
+                }
+                auto key = form_decode(part.substr(0, eq));
+                auto value = form_decode(part.substr(eq + 1));
+                if (!key || !value || key->empty()) {
+                    result.error = make_error_code(errc::malformed_query);
+                    return result;
+                }
+                if (!result.fields.emplace(std::move(*key), std::move(*value)).second) {
+                    result.error = make_error_code(errc::malformed_query);
+                    return result;
                 }
                 if (amp == std::string_view::npos) break;
                 pos = amp + 1;
@@ -241,13 +243,16 @@ namespace ashprenger::telegram::mini_app {
         inline boost::system::error_code check_auth_date(const std::map<std::string, std::string>& fields,
             const validation_options& options, std::optional<std::int64_t>& parsed) {
             const auto it = fields.find("auth_date");
-            if (it == fields.end()) return make_error_code(errc::missing_auth_date);
-            try {
-                std::size_t used = 0;
-                const auto value = std::stoll(it->second, &used);
-                if (used != it->second.size()) return make_error_code(errc::missing_auth_date);
-                parsed = value;
-            } catch (...) {
+            if (it != fields.end()) {
+                try {
+                    std::size_t used = 0;
+                    const auto value = std::stoll(it->second, &used);
+                    if (used == it->second.size()) parsed = value;
+                    else if (options.check_auth_date) return make_error_code(errc::missing_auth_date);
+                } catch (...) {
+                    if (options.check_auth_date) return make_error_code(errc::missing_auth_date);
+                }
+            } else if (options.check_auth_date) {
                 return make_error_code(errc::missing_auth_date);
             }
             if (!options.check_auth_date) return {};

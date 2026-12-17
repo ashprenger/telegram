@@ -328,6 +328,17 @@ namespace {
         check(member.status == "administrator" && member.user().id == 9 && member.custom_title == "Admin",
             "chat_member parse");
 
+        // Bot API boolean/integer fields in User and Contact plus a full User roundtrip
+        const auto bot_user = user::from_json(json::parse_value(
+            R"({"id":5,"is_bot":true,"first_name":"Bot","added_to_attachment_menu":true,"can_connect_to_business":true})"));
+        check(bot_user.added_to_attachment_menu && *bot_user.added_to_attachment_menu &&
+              bot_user.can_connect_to_business && bot_user.to_json().get<bool>("can_connect_to_business", false) &&
+              bot_user.to_json().get<bool>("added_to_attachment_menu", false),
+            "user boolean fields and roundtrip");
+        const auto shared_contact = contact::from_json(json::parse_value(
+            R"({"phone_number":"+100","first_name":"Ann","user_id":4242})"));
+        check(shared_contact.user_id && *shared_contact.user_id == 4242, "contact numeric user_id");
+
         // l10n
         l10n::catalog catalog("en");
         catalog.add("en", "greet", "Hello, {name}!").add("ru", "greet", "Привет, {name}!");
@@ -358,6 +369,15 @@ namespace {
         check(!cache.contains(43) && cache.size() == 1, "user_cache erase");
         std::this_thread::sleep_for(60ms);
         check(!cache.find(42) && cache.size() == 0, "user_cache ttl expiry");
+        user_cache bounded(std::chrono::hours(1), 2);
+        for (std::int64_t id = 1; id <= 3; ++id) {
+            user item;
+            item.id = id;
+            item.first_name = "U" + std::to_string(id);
+            bounded.remember(item);
+        }
+        check(bounded.size() == 2 && !bounded.contains(1) && bounded.contains(2) && bounded.contains(3),
+            "user_cache max_entries evicts the oldest entry");
 
         // file_source
         check(file_source::guess_content_type("cat.PNG") == "image/png" &&
@@ -1053,6 +1073,15 @@ namespace {
         });
         mini_app::serve(*server, "/files", temp);
 
+        // A symlink inside the static root pointing outside must not be served
+        const auto outside_dir = make_temp_dir("mini_app_outside");
+        {
+            std::ofstream(outside_dir / "secret.txt") << "secret";
+        }
+        std::error_code symlink_ec;
+        std::filesystem::create_symlink(outside_dir / "secret.txt", temp / "escape-link.txt", symlink_ec);
+        const bool symlink_created = !symlink_ec;
+
         // All objects declared here outlive the asynchronous stages
         std::shared_ptr<http_client> client;
         using stage = std::function<void(std::function<void()>)>;
@@ -1152,6 +1181,22 @@ namespace {
             });
             add_stage("GET", "/files/%2e%2e/escape", "", "", {}, [&](const http_client_response& r, const auto& done) {
                 check(r.status == 403 || r.status == 404, "static traversal rejected");
+                done();
+            });
+            add_stage("GET", "/files/file%00.txt", "", "", {}, [&](const http_client_response& r, const auto& done) {
+                check(r.status == 400, "static NUL byte in path rejected");
+                done();
+            });
+            if (symlink_created) {
+                add_stage("GET", "/files/escape-link.txt", "", "", {},
+                    [&](const http_client_response& r, const auto& done) {
+                        check(r.status == 403 && r.body.find("secret") == std::string::npos,
+                            "static symlink escape rejected");
+                        done();
+                    });
+            }
+            add_stage("GET", "/public", "", "", {}, [&](const http_client_response& r, const auto& done) {
+                check(r.status == 200, "server middleware chain still works");
                 check(!middleware_order.empty() && middleware_order[0] == "first", "server middleware ran");
                 done();
             });
@@ -1168,6 +1213,7 @@ namespace {
         fx.run();
         std::error_code ignored;
         std::filesystem::remove_all(temp, ignored);
+        std::filesystem::remove_all(outside_dir, ignored);
     }
 
     // ================================================================= 7. awaitable (C++20 coroutines)
@@ -1413,6 +1459,34 @@ namespace {
         fx.run();
     }
 
+    // Generated methods: an optional bool set to false must be sent explicitly (sendPoll is_anonymous defaults to true)
+    void test_generated_optional_bool() {
+        fixture fx;
+        auto mock = testing::mock_bot_api::create(fx.io().get_executor());
+        std::shared_ptr<json::value> last_params = std::make_shared<json::value>(json::value::empty_object());
+        mock->on("sendPoll", [&, last_params](const testing::mock_bot_api::request_record& record) {
+            *last_params = record.params;
+            return json::value(true);
+        });
+        mock->start([&](const error_code& ec, const std::uint16_t) {
+            check(!ec, "generated bool: mock started");
+            auto tg = mock->make_api(fx.io().get_executor());
+            generated::send_poll_args poll;
+            poll.chat_id = chat_id(42);
+            poll.question = "Q?";
+            poll.options = {"A", "B"};
+            poll.is_anonymous = false;
+            generated::send_poll(tg, poll, [&, tg](const error& err, const json::value&) {
+                check(err.ok(), "generated bool: call succeeded");
+                check(last_params->contains("is_anonymous") &&
+                      !last_params->get<bool>("is_anonymous", true),
+                    "generated bool: explicit false is sent");
+                fx.finish();
+            });
+        });
+        fx.run();
+    }
+
     // ================================================================= 10. mock harness itself
     // Public testing::mock_bot_api: recorded requests, on/on_error/on_http/on_file handlers
     void test_mock_harness() {
@@ -1464,6 +1538,7 @@ int main() {
     test_awaitable();
     test_sync();
     test_dialogs_and_l10n();
+    test_generated_optional_bool();
     test_mock_harness();
 
     if (failures == 0) std::cout << "all telegram extras tests passed\n";

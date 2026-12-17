@@ -42,8 +42,10 @@ namespace ashprenger::telegram::testing {
 
         static std::shared_ptr<mock_bot_api> create(asio::any_io_executor executor,
             std::string token = "TEST_TOKEN", http_server_options options = {}) {
-            return std::shared_ptr<mock_bot_api>(
+            auto instance = std::shared_ptr<mock_bot_api>(
                 new mock_bot_api(std::move(executor), std::move(token), std::move(options)));
+            instance->install_route(instance);
+            return instance;
         }
 
         // {"ok":true,"result":result}
@@ -184,9 +186,20 @@ namespace ashprenger::telegram::testing {
             options.address = "127.0.0.1";
             options.port = 0;
             server_ = http_server::create(std::move(executor), options);
+        }
+
+        // Registers the POST /bot<token>/<method> route. The handler captures shared_ptr to the mock, so the route
+        // cannot outlive the object even if the server is kept alive by the caller.
+        void install_route(const std::shared_ptr<mock_bot_api>& self) {
             const std::string prefix = "/bot" + token_ + "/";
+            std::weak_ptr<mock_bot_api> weak_self = self;
             server_->add_route_prefix("POST", prefix,
-                [this, prefix](const http_request& request, http_server::respond_cb respond) {
+                [weak_self, prefix](const http_request& request, http_server::respond_cb respond) {
+                    const auto self = weak_self.lock();
+                    if (!self) {
+                        respond(error_response(500, "Mock Bot API was destroyed"));
+                        return;
+                    }
                     const std::string method = method_of(request.path);
                     request_record record;
                     record.method = method;
@@ -199,9 +212,10 @@ namespace ashprenger::telegram::testing {
                     }
                     raw_handler handler;
                     {
-                        std::lock_guard lock(mutex_);
-                        records_.push_back(record);
-                        if (const auto it = handlers_.find(method); it != handlers_.end()) handler = it->second;
+                        std::lock_guard lock(self->mutex_);
+                        self->records_.push_back(record);
+                        if (const auto it = self->handlers_.find(method); it != self->handlers_.end())
+                            handler = it->second;
                     }
                     if (!handler) {
                         respond(error_response(404, "Not Found: no mock handler for " + method));

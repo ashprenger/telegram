@@ -235,6 +235,7 @@
     <a href="#s26"><span>26.</span> Корутины awaitable и sync-адаптер</a>
     <a href="#s27"><span>27.</span> Диалоги, l10n, кэш и mock Bot API</a>
     <a href="#s28"><span>28.</span> Тесты и примеры нового слоя</a>
+    <a href="#s29"><span>29.</span> Эфемерные экраны (screen_session)</a>
 </nav>
 
 <div class="footer-note">Все примеры кода в руководстве компилируются в составе проекта (каталоги <code>examples/</code> и
@@ -271,6 +272,9 @@
         сравнение за постоянное время), проверка сторонней подписи Ed25519, <code>WebAppInfo</code>-кнопки,
         <code>web_app_data</code>, <code>answerWebAppQuery</code>, готовый HTTP-сервер для backend и статики
         мини-приложения.</li>
+    <li><strong>Эфемерные экраны</strong> (<code>screen_session.hpp</code>): одно живое сообщение с
+        inline-клавиатурой на чат, «исчезающие кнопки» (старый экран удаляется перед отправкой нового),
+        сериализация операций внутри чата и независимость разных чатов.</li>
     <li><strong>Примеры и тесты</strong>: три примера (эхо-бот на long polling, webhook-бот, Mini App backend +
         фронтенд) с офлайн-режимом <code>--demo</code> и набор юнит-/интеграционных тестов на loopback.</li>
 </ul>
@@ -1335,6 +1339,10 @@ PUBLIC_URL="https://bot.example.org" \
         остановка сервера (порт 0 — свободный порт).</td></tr>
     <tr><td><code>http_client::create(executor, http_client_options = {})</code></td><td>Низкоуровневый
         HTTP/HTTPS-клиент (используется <code>api</code> и примерами).</td></tr>
+    <tr><td><code>api::cancel_request(id)</code>, <code>http_client::cancel_request(id)</code></td><td>Отмена
+        запроса/фоновой записи файла по <code>request_id</code> (callback получает <code>operation_aborted</code>).</td></tr>
+    <tr><td><code>set_file_pool_workers(n)</code></td><td>Настройка process-wide пула файловых операций до первой
+        загрузки/скачивания.</td></tr>
 </table>
 
 <h3>Коды ошибок <code>telegram::errc</code></h3>
@@ -1349,7 +1357,16 @@ PUBLIC_URL="https://bot.example.org" \
     <tr><td><code>request_timeout</code></td><td>Запрос не завершился за отведённое время.</td></tr>
     <tr><td><code>payload_too_large</code></td><td>Тело ответа превышает лимит.</td></tr>
     <tr><td><code>server_error</code></td><td>Ошибка HTTP-сервера.</td></tr>
+    <tr><td><code>file_error</code></td><td>Локальный файл не удалось прочитать или записать.</td></tr>
+    <tr><td><code>invalid_request</code></td><td>Невалидный HTTP-запрос: метод/путь/заголовок с CR/LF или пробелами,
+        некорректный путь <code>download_file</code>. Запрос отклоняется до отправки в сокет.</td></tr>
+    <tr><td><code>internal_error</code></td><td>Неожиданное внутреннее исключение (например, в задаче
+        <code>screen_session</code>).</td></tr>
 </table>
+<p><code>http_client::shutdown()</code> завершает запросы из очереди, в полёте и все последующие запросы ошибкой
+    <code>boost::asio::error::operation_aborted</code>; исключения пользовательских callback'ов перехватываются,
+    чтобы не выходить из Asio-обработчика. Статика <code>http_server</code> не отдаёт symlink'и за пределами корня
+    (403) и пути с NUL-байтом (400), а заголовки ответа с CR/LF отбрасываются.</p>
 
 <h3>Коды ошибок <code>mini_app::errc</code></h3>
 <table>
@@ -1376,7 +1393,7 @@ PUBLIC_URL="https://bot.example.org" \
 
 <h4>Как отвечать в группе на <code>/start@MyBot</code>?</h4>
 <p>Вызовите <code>my_bot-&gt;set_username("MyBot")</code> один раз после создания — команды, адресованные другим
-    ботам, попадут в <code>on_text</code>/<code>on_message</code>, а не в <code>on_command</code>.</p>
+    ботам, будут проигнорированы и не попадут ни в <code>on_command</code>, ни в <code>on_text</code>.</p>
 
 <h4>Можно ли запускать несколько <code>io_context</code>-потоков?</h4>
 <p>Да. Все объекты библиотеки используют strand и не требуют внешних мьютексов. Обработчики одного бота и одного
@@ -1586,7 +1603,10 @@ poll.is_anonymous = true;
 generated::send_poll(tg, poll, [](const error&amp; err, const json::value&amp; result) { /* ... */ });</code></pre>
 <p>Формат схемы простой: метод и поля <code>name: type</code>, знак <code>?</code> делает поле опциональным (типы:
     <code>string</code>, <code>int64</code>, <code>int</code>, <code>bool</code>, <code>double</code>,
-    <code>chat_ref</code>, <code>string_list</code>, <code>json</code>). По умолчанию сгенерировано 14 методов:
+    <code>chat_ref</code>, <code>string_list</code>, <code>json</code>). Опциональные <code>bool</code>-поля
+    генерируются как <code>std::optional&lt;bool&gt;</code>: <code>false</code> отправляется явно (важно, например,
+    для <code>sendPoll.is_anonymous</code>, где дефолт Bot API — <code>true</code>), а <code>std::nullopt</code>
+    опускает поле. По умолчанию сгенерировано 14 методов:
     <code>sendPoll</code>, <code>sendLocation</code>, <code>sendContact</code>, <code>sendDice</code>,
     <code>sendVenue</code>, <code>forwardMessage</code>, <code>copyMessages</code>, <code>setChatTitle</code>,
     <code>setChatDescription</code>, <code>getChatAdministrators</code>, <code>getChatMemberCount</code>,
@@ -1764,8 +1784,13 @@ server.serve_static("/files", "/var/www/files");   // статика тепер�
 <p>В <code>http_client_response</code> добавлена карта <code>headers</code> (имена в нижнем регистре), поэтому
     удобно проверять <code>CORS</code>, <code>Content-Type</code>, <code>Content-Length</code> и свои заголовки.
     <code>http_server_options</code>: <code>cors_enabled</code>, <code>cors_allow_origin</code>,
-    <code>cors_allow_methods</code>, <code>cors_allow_headers</code>. <code>add_route_prefix</code> используется и
-    в публичном mock-сервере.</p>
+    <code>cors_allow_methods</code>, <code>cors_allow_headers</code>; <code>Expect: 100-continue</code> поддерживается, другие значения дают 417, а также <code>read_timeout</code> (30 с; 0
+    отключает), <code>write_timeout</code> (30 с на запись ответа/чанка), <code>response_timeout</code> (60 с на вызов
+    <code>respond()</code> обработчиком; иначе 504) и <code>max_connections</code> (1024; сверх лимита — 503).
+    Дублирующийся
+    <code>Content-Length</code> отклоняется с 400; <code>next()</code> middleware одноразовый.
+    <code>http_client::async_request()</code> возвращает <code>request_id</code>, отменяемый
+    <code>cancel_request(id)</code>. <code>add_route_prefix</code> используется и в публичном mock-сервере.</p>
 </section>
 
 <section class="chapter page-break" id="s26">
@@ -1801,7 +1826,8 @@ awaitable::spawn(io.get_executor(), [&amp;]() -&gt; asio::awaitable&lt;void&gt; 
     <code>set_webhook</code>, <code>delete_webhook</code>, <code>set_chat_menu_button</code>,
     <code>set_my_commands</code>, <code>get_file</code>, <code>get_chat</code>, <code>download_file</code>,
     <code>copy_message</code>, <code>set_mini_app_menu</code>. Это полностью асинхронный код на том же
-    <code>io_context</code>, без скрытых потоков и блокировок. <code>awaitable::spawn</code> — удобный помощник над
+    <code>io_context</code>, без скрытых потоков и блокировок (внутренний bridge использует локальную strand, поэтому
+    безопасен и на многопоточном <code>io_context</code>). <code>awaitable::spawn</code> — удобный помощник над
     <code>asio::co_spawn</code>.</p>
 <h3>Блокирующий адаптер: <code>telegram/sync.hpp</code></h3>
 <pre><code>#include &lt;ashprenger/telegram/sync.hpp&gt;
@@ -1811,7 +1837,7 @@ telegram::sync::api client(token);
 const user me = client.get_me();                    // блокирует, при ошибке бросает error_exception
 const message msg = client.send_message(chat_id(42), "Привет!");
 client.set_my_commands({{"start", "Запуск"}});
-client.set_timeout(std::chrono::seconds(10));       // таймаут ожидания одного вызова
+client.set_timeout(std::chrono::seconds(10));       // таймаут ожидания; запрос при этом отменяется
 auto data = client.download_file("docs/a.txt");
 
 // Бот в стиле tgbot-cpp:
@@ -1884,8 +1910,10 @@ if (const auto info = cache.find(42)) {
     std::cout &lt;&lt; info-&gt;display_name();
 }
 cache.contains(42); cache.erase(42); cache.clear(); cache.size(); cache.set_ttl(std::chrono::minutes(10));</code></pre>
-<p>Кэш потокобезопасен (внутренний мьютекс), поддерживает TTL и хранит <code>user</code> по <code>id</code>.
-    Удобно комбинировать с middleware: <code>cache.remember(ctx.source)</code> на каждом обновлении.</p>
+<p>Кэш потокобезопасен (внутренний мьютекс), поддерживает TTL и хранит <code>user</code> по <code>id</code>; размер
+    ограничен <code>max_entries</code> (по умолчанию 100000, 0 — без лимита), просроченные записи вычищаются
+    (<code>purge_expired()</code>). Удобно комбинировать с middleware: <code>cache.remember(ctx.source)</code> на
+    каждом обновлении.</p>
 <h3>Публичный mock Bot API для тестов</h3>
 <pre><code>#include &lt;ashprenger/telegram.hpp&gt;
 using namespace ashprenger::telegram::testing;
@@ -1938,6 +1966,13 @@ io.run();</code></pre>
         traversal, <code>awaitable</code> (включая <code>error_exception</code>), <code>sync</code> (обычные вызовы,
         ошибка API, таймаут, deadlock guard, run/stop), диалоги, l10n в контексте и сам <code>mock_bot_api</code>;</li>
     <li><code>tests/telegram_test.cpp</code> (<code>telegram_unit</code>) — базовое ядро, как и раньше;</li>
+    <li><code>tests/screen_session_test.cpp</code> (CTest: <code>screen_session_unit</code>) — эфемерные экраны:
+        первичная отправка и замена, стабильные <code>callback_data</code> и пустая клавиатура (включая очистку
+        устаревшего <code>reply_markup</code>), проверка ключей, коалесценция и устаревшие рендеры, немедленное
+        пробуждение устаревшего рендера в задержке без удвоения паузы, порядок операций удаления/текста/меню,
+        независимость чатов, сброс во время ожидающего рендера и отмена callback'ов в очереди, отчёт об ошибках и
+        игнорирование ошибок удаления, <code>stop()</code> с отменой callback'ов, а также <code>forget()</code> с
+        немедленным новым <code>show_menu()</code> (старое удаление раньше нового рендера);</li>
     <li>новый пример <code>examples/telegram_simplified_bot.cpp</code> с офлайн-режимом <code>--demo</code>
         (CTest: <code>example_telegram_simplified_bot_demo</code>): middleware, l10n, callback-фильтры, диалог,
         <code>set_commands_from_handlers</code>, <code>set_mini_app_menu</code> и <code>run_bot</code> — проверяется
@@ -1951,6 +1986,124 @@ io.run();</code></pre>
     middleware и диалоги. Если нужен <code>co_await</code> — подключается <code>awaitable.hpp</code>; если нужен
     блокирующий скрипт или миграция с tgbot-cpp — <code>sync.hpp</code>. Ядро при этом остаётся тем же
     асинхронным <code>ashprenger::telegram</code> на Boost.Asio.</div>
+</section>
+
+<section class="chapter page-break" id="s29">
+<h2><span class="num">29.</span> Эфемерные экраны (screen_session)</h2>
+<p><code>screen_session_manager</code> из <code>telegram/screen_session.hpp</code> реализует паттерн «исчезающие
+    кнопки» поверх асинхронного <code>api</code>: у чата всегда не более одного живого сообщения с
+    inline-клавиатурой, и перед отправкой следующего экрана предыдущее сообщение удаляется. Для каждого чата
+    создаётся собственная strand и FIFO-очередь UI-операций, поэтому <code>delete_menu()</code>,
+    <code>send_message()</code> и <code>show_menu()</code> выполняются в порядке вызова, а разные чаты не блокируют
+    друг друга. Компонент транспортный: навигация, права, подсказки ввода и разбор callback'ов остаются в
+    приложении.</p>
+
+<h3>Быстрый старт</h3>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+using namespace ashprenger::telegram;
+
+auto ui = screen_session_manager::create(io.get_executor(), my_bot-&gt;api_client(),
+    screen_session_options{.replace_delay = std::chrono::milliseconds(500),
+                           .on_error = [](const error&amp; e) { std::cerr &lt;&lt; e.message() &lt;&lt; '\n'; }});
+
+screen view;
+view.title = "Главное меню";
+view.add_row({screen_button::callback("__help__", "Помощь"),
+              screen_button::callback("back", "Назад")});
+ui-&gt;show_menu(chat_id, std::move(view));
+
+// На /start: отменить очередь и показать новый экран
+my_bot-&gt;on_command("start", [ui](const message_context&amp; ctx, const std::vector&lt;std::string&gt;&amp;) {
+    ui-&gt;reset(ctx.chat_id());
+    ui-&gt;show_menu(ctx.chat_id(), screen{.title = "Добро пожаловать", .rows = {}});
+});</code></pre>
+
+<h3>Типы и опции</h3>
+<ul>
+    <li><code>screen_button{key, text}</code> и <code>screen_button::callback(key, text)</code> — <code>key</code>
+        это стабильный <code>callback_data</code> (1..64 байта, не локализуемая подпись), <code>text</code> —
+        видимая надпись. <code>show_menu</code> проверяет ключи синхронно и бросает <code>std::invalid_argument</code>
+        для пустого или слишком длинного ключа.</li>
+    <li><code>screen</code> — <code>title</code> и <code>rows</code> из <code>screen_button</code>; fluent-методы
+        <code>add_row(row)</code> и <code>add_button(button)</code> (добавляет в последний ряд),
+        <code>has_buttons()</code>. Пустые ряды пропускаются при сборке клавиатуры; экран без непустых рядов
+        отправляется как обычный текст без клавиатуры.</li>
+    <li><code>screen_show_options</code> — <code>message</code> (<code>send_options</code>: parse mode, уведомления,
+        превью ссылок, <code>extra</code>, ...) и необязательное переопределение <code>replace_delay</code>
+        (<code>0 ms</code> отключает паузу). Поле <code>message.reply_markup</code> всегда заменяется клавиатурой
+        экрана (или очищается для текстовой подсказки), поэтому скопированные <code>send_options</code> не могут
+        «протащить» старую клавиатуру.</li>
+    <li><code>screen_session_options</code> — задержка замены по умолчанию (500 мс) и <code>on_error(const error&amp;)</code>,
+        который вызывается на strand чата для ошибок рендера и вызовов <code>send_message()</code> без callback.
+        Исключения из <code>on_error</code> проглатываются; без обработчика ошибки тихо отбрасываются.</li>
+    <li><code>screen_session_manager::create(executor, api, options)</code> — бросает
+        <code>std::invalid_argument</code> при пустом <code>api</code>; <code>api_client()</code> возвращает
+        исходный <code>shared_ptr&lt;api&gt;</code>.</li>
+</ul>
+
+<h3>Операции и гарантии</h3>
+<ul>
+    <li><code>show_menu(chat_id, screen, options)</code> — удаляет живое меню, ждёт задержку замены (по умолчанию
+        или переопределённую для вызова) и отправляет новый экран, запоминая id сообщения. Каждый вызов увеличивает
+        поколение (generation) чата: рендер, ещё стоящий в очереди, коалесцируется (заменяется на месте самым
+        свежим экраном), устаревший до начала задержки пропускает её, а рендер, спящий в задержке, немедленно
+        пробуждается через <code>delay_timer.cancel()</code>, видит, что устарел, и завершается без отправки.
+        Самый свежий рендер проходит свою задержку только один раз — замена во время паузы не складывает старую и
+        новую задержки.</li>
+    <li><code>delete_menu(chat_id)</code> — удаляет живое меню в общем порядке очереди. Идемпотентно: отсутствие
+        меню и ошибки <code>deleteMessage</code> («message to delete not found», слишком старое сообщение)
+        игнорируются.</li>
+    <li><code>delete_message(chat_id, message_id)</code> — удаляет произвольное сообщение пользователя в той же
+        очереди, не меняя отслеживаемый id живого меню; ошибки игнорируются.</li>
+    <li><code>send_message(chat_id, text, options, cb)</code> — текстовое сообщение, сериализованное с операциями
+        меню. Если задан <code>cb</code>, он вызывается на strand чата и при успехе, и при ошибке и заменяет
+        <code>on_error</code> для этого сообщения; иначе ошибка уходит в <code>on_error</code>. Если операция
+        отменена, пока стояла в очереди (<code>reset()</code>/<code>stop()</code>/<code>forget()</code>) или во время
+        выполнения (<code>stop()</code>), <code>cb</code> получает <code>boost::asio::error::operation_aborted</code>
+        в <code>error::code</code> и описание с именем отменившего вызова; исключения из <code>cb</code>
+        проглатываются.</li>
+    <li><code>reset(chat_id)</code> — начинает новую эпоху (epoch), например на <code>/start</code>: очищает
+        очередь, пробуждает ожидание задержки и ставит удаление живого меню. Ожидающие callback'и
+        <code>send_message</code> вызываются с <code>operation_aborted</code> (в описании — <code>reset</code>).
+        Уже выполняющийся HTTP-вызов не отменяется (у <code>api</code> нет отмены), но результат рендера
+        отбрасывается проверкой эпохи: рендер, чей <code>sendMessage</code> завершился после сброса, удаляет
+        осиротевшее меню и не становится живым; уже выполняющийся <code>send_message</code> доставляет реальный
+        результат. Операции после сброса идут в новой эпохе и сохраняют порядок.</li>
+    <li><code>stop()</code> — немедленно перестаёт принимать новые операции: флаг <code>stopped_</code>
+        устанавливается синхронно под мьютексом состояния, поэтому ни одна задача из очереди или поставленная позже
+        не стартует, задержки отменяются, callback'и <code>send_message</code> из очереди и в полёте получают
+        <code>operation_aborted</code>, а результаты и ошибки рендеров подавляются. Уже отправленные HTTP-запросы
+        не отменяются и дожидаются завершения (рендер в полёте дополнительно best-effort удаляет осиротевшее меню);
+        <code>stop()</code> не ждёт и не join'ит, повторный вызов — no-op; executor и
+        <code>api</code>/<code>http_client</code> остаются во владении вызывающего кода и должны жить до завершения
+        оставшейся работы.</li>
+    <li><code>live_message_id(chat_id)</code> — потокобезопасный снимок id живого меню
+        (<code>std::nullopt</code>, если меню нет). Сбрасывается в момент начала удаления и устанавливается только
+        после успешной отправки, поэтому ошибка рендера оставляет <code>std::nullopt</code>.</li>
+    <li><code>forget(chat_id)</code> — закрывает чат и освобождает состояние: отменяет очередь (callback'и
+        <code>send_message</code> получают <code>operation_aborted</code> с <code>forget</code> в описании), удаляет
+        живое меню на старой strand и только после этого убирает состояние из карты. Операции, пришедшие после
+        <code>forget()</code>, пока идёт очистка, откладываются в <code>after_forget</code> и после удаления старого
+        состояния по порядку перезапускаются на новом состоянии — старое удаление и новый рендер не могут
+        перемешаться между strand; <code>live_message_id</code> остаётся <code>std::nullopt</code> до успешного
+        нового рендера.</li>
+</ul>
+
+<h3>Потоки, время жизни и тесты</h3>
+<ul>
+    <li>Публичные методы потокобезопасны: поиск состояния под мьютексом и постановка задачи на strand чата. Все
+        поля чата (очередь, epoch, generation, id меню) изменяются только на его strand обработчиками задач и
+        единственным воркером.</li>
+    <li>Задачи и воркеры держат <code>shared_ptr</code> на менеджер, поэтому незавершённая работа продлевает его
+        жизнь; все callback'и выполняются на strand чата и никогда не вызываются синхронно из вызвавшего потока.
+        Один воркер на чат последовательно разбирает FIFO-очередь; разные чаты работают параллельно.</li>
+    <li>Состояние чата хранится в карте до <code>stop()</code> или <code>forget(chat_id)</code>; ботам с большим
+        числом короткоживущих чатов стоит вызывать <code>forget()</code> по завершении диалога.</li>
+    <li>Навигационные стеки, роли/права, локализация и маршрутизация callback'ов остаются в приложении; менеджер
+        только транспорт. Гарантии порядка, коалесценции, сброса и обработки ошибок покрыты
+        <code>tests/screen_session_test.cpp</code> (<code>screen_session_unit</code>) на встроенном
+        <code>mock_bot_api</code>.</li>
+</ul>
 </section>
 
 <div class="footer-note">ashprenger::telegram 0.1.0 · Alexander Shprenger · MIT License · сгенерировано из

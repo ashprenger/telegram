@@ -10,7 +10,8 @@
   `ctx.send_mini_app_button` и `set_mini_app_menu`.
 
 Упрощённый слой API (Args-структуры, файлы, роутер/middleware, диалоги, l10n, `awaitable`, `sync`, публичный
-mock Bot API) описан в разделах 19–28 руководства; пример — `examples/telegram_simplified_bot.cpp`
+mock Bot API) описан в разделах 19–28 руководства, а эфемерные экраны с исчезающими inline-кнопками
+(`screen_session_manager`, `telegram/screen_session.hpp`) — в разделе 29; пример — `examples/telegram_simplified_bot.cpp`
 (`./build/example_telegram_simplified_bot --demo`).
 
 Сборка PDF заново (Google Chrome / Chromium):

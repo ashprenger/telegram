@@ -28,6 +28,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/redirect_error.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/strand.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/system/error_code.hpp>
@@ -42,7 +43,9 @@ namespace ashprenger::telegram::awaitable {
 
     namespace detail {
 
-        // Shared state between the callback of the core API and the coroutine that awaits the result
+        // Shared state between the callback of the core API and the coroutine that awaits the result. Created and
+        // touched only on the bridge's strand, so the timer and flags are race-free even on a multi-threaded
+        // executor.
         template <typename T>
         struct completion_state {
             explicit completion_state(const asio::any_io_executor& executor) : timer(executor) {}
@@ -54,15 +57,28 @@ namespace ashprenger::telegram::awaitable {
             bool done {false};
         };
 
-        // Wraps one callback-based operation into an awaitable<T>. The callback may run on any thread; the result is
-        // delivered to the executor of the awaiting coroutine.
+        // Runs on the bridge strand: waits for the timer cancellation issued when the callback result arrives.
+        template <typename T>
+        asio::awaitable<T> wait_for_completion(std::shared_ptr<completion_state<T>> state) {
+            if (!state->done) {
+                state->timer.expires_at(std::chrono::steady_clock::time_point::max());
+                boost::system::error_code ignored;
+                co_await state->timer.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
+            }
+            if (state->failed) throw error_exception(state->err);
+            co_return std::move(*state->value);
+        }
+
+        // Wraps one callback-based operation into an awaitable<T>. The callback may run on any thread; its result is
+        // posted to a local strand that also owns the completion timer, so state transitions and timer operations are
+        // serialized and cannot lose a wakeup on a multi-threaded io_context.
         template <typename T, typename Starter>
         asio::awaitable<T> bridge(Starter starter) {
             const auto executor = co_await asio::this_coro::executor;
-            auto state = std::make_shared<completion_state<T>>(executor);
-            state->timer.expires_at(std::chrono::steady_clock::time_point::max());
-            starter([state, executor](const error& err, T value) mutable {
-                asio::post(executor, [state, err, value = std::move(value)]() mutable {
+            const auto strand = asio::make_strand(executor);
+            auto state = std::make_shared<completion_state<T>>(strand);
+            starter([state, strand](const error& err, T value) mutable {
+                asio::post(strand, [state, err, value = std::move(value)]() mutable {
                     if (state->done) return;
                     state->done = true;
                     state->failed = static_cast<bool>(err);
@@ -71,12 +87,7 @@ namespace ashprenger::telegram::awaitable {
                     state->timer.cancel();
                 });
             });
-            if (!state->done) {
-                boost::system::error_code ignored;
-                co_await state->timer.async_wait(asio::redirect_error(asio::use_awaitable, ignored));
-            }
-            if (state->failed) throw error_exception(state->err);
-            co_return std::move(*state->value);
+            co_return co_await asio::co_spawn(strand, wait_for_completion<T>(state), asio::use_awaitable);
         }
 
     } // namespace detail

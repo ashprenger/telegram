@@ -35,6 +35,8 @@ namespace ashprenger::telegram {
         payload_too_large,          // the body exceeds http_client_options::max_response_size
         server_error,               // the HTTP server failed to bind/accept
         file_error,                 // a local file could not be read or written
+        invalid_request,            // the HTTP request has an invalid method, target, header or URL path
+        internal_error,             // an unexpected internal exception (e.g. inside a screen session task)
     };
 
     // The Boost.System error category of the component; make_error_code(errc) attaches it to a value.
@@ -54,6 +56,8 @@ namespace ashprenger::telegram {
                 case errc::payload_too_large: return "The response body is too large.";
                 case errc::server_error: return "The HTTP server error.";
                 case errc::file_error: return "The file operation failed.";
+                case errc::invalid_request: return "The HTTP request is invalid.";
+                case errc::internal_error: return "An internal error occurred.";
             }
             return "Unknown Telegram error.";
         }

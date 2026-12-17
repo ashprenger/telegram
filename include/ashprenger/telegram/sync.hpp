@@ -46,29 +46,38 @@ namespace ashprenger::telegram::sync {
 
     namespace detail {
 
+        // Shared execution state kept alive by the io thread itself. The thread captures only this object, never
+        // the runtime, so destroying the runtime from its own io thread cannot leave the thread with a dangling
+        // `this`: the detached thread finishes io.run() on a still-alive io_context and releases the state.
+        struct io_state {
+            io_state() : work(asio::make_work_guard(io)) {}
+            asio::io_context io;
+            asio::executor_work_guard<asio::io_context::executor_type> work;
+        };
+
         // Shared runtime: an io_context with a work guard, the API client, the optional bot router and the io thread
         struct runtime : std::enable_shared_from_this<runtime> {
             runtime(std::string token, api_options options, const bool with_bot)
-                : work(asio::make_work_guard(io)) {
-                client = telegram::api::create(io.get_executor(), std::move(token), std::move(options));
-                if (with_bot) router = telegram::bot::create(io.get_executor(), client);
-                thread = std::thread([this] { io.run(); });
+                : state_(std::make_shared<io_state>()) {
+                client = telegram::api::create(state_->io.get_executor(), std::move(token), std::move(options));
+                if (with_bot) router = telegram::bot::create(state_->io.get_executor(), client);
+                thread = std::thread([state = state_] { state->io.run(); });
             }
 
             ~runtime() {
                 if (!thread.joinable()) return;
                 if (std::this_thread::get_id() == thread.get_id()) {
-                    work.reset();
-                    io.stop();
+                    state_->work.reset();
+                    state_->io.stop();
                     thread.detach();
                     return;
                 }
                 if (router) {
                     auto router_ptr = router;
-                    asio::post(io.get_executor(), [router_ptr] { router_ptr->stop_polling(); });
+                    asio::post(state_->io.get_executor(), [router_ptr] { router_ptr->stop_polling(); });
                 }
-                work.reset();
-                io.stop();
+                state_->work.reset();
+                state_->io.stop();
                 thread.join();
             }
 
@@ -92,7 +101,7 @@ namespace ashprenger::telegram::sync {
                 auto promise = std::make_shared<std::promise<result_type>>();
                 auto future = promise->get_future();
                 auto task = std::make_shared<std::function<result_type()>>(std::forward<Function>(function));
-                asio::post(io.get_executor(), [promise, task]() mutable {
+                asio::post(state_->io.get_executor(), [promise, task]() mutable {
                     try {
                         if constexpr (std::is_void_v<result_type>) {
                             (*task)();
@@ -122,8 +131,7 @@ namespace ashprenger::telegram::sync {
                 signal_stop();
             }
 
-            asio::io_context io;
-            asio::executor_work_guard<asio::io_context::executor_type> work;
+            std::shared_ptr<io_state> state_;
             std::shared_ptr<telegram::api> client;
             std::shared_ptr<telegram::bot> router;
             std::thread thread;
@@ -148,11 +156,11 @@ namespace ashprenger::telegram::sync {
         void set_timeout(const std::chrono::milliseconds timeout) { timeout_ = timeout; }
         [[nodiscard]] std::chrono::milliseconds timeout() const noexcept { return timeout_; }
         [[nodiscard]] const std::shared_ptr<telegram::api>& native() const noexcept { return runtime_->client; }
-        [[nodiscard]] asio::io_context& io_context() const noexcept { return runtime_->io; }
+        [[nodiscard]] asio::io_context& io_context() const noexcept { return runtime_->state_->io; }
 
         [[nodiscard]] user get_me() const {
             return wait<user>("api::get_me", [this](auto callback) {
-                runtime_->client->get_me(std::move(callback));
+                return runtime_->client->get_me(std::move(callback));
             });
         }
 
@@ -160,7 +168,7 @@ namespace ashprenger::telegram::sync {
         [[nodiscard]] json::value call(std::string method, json::object params = {}) const {
             return wait<json::value>("api::call",
                 [this, method = std::move(method), params = std::move(params)](auto callback) mutable {
-                    runtime_->client->async_call(method, std::move(params), std::move(callback));
+                    return runtime_->client->async_call(method, std::move(params), std::move(callback));
                 });
         }
 
@@ -169,14 +177,14 @@ namespace ashprenger::telegram::sync {
             return wait<json::value>("api::call_multipart",
                 [this, method = std::move(method), params = std::move(params), files = std::move(files)](
                     auto callback) mutable {
-                    runtime_->client->async_call_multipart(method, params, files, std::move(callback));
+                    return runtime_->client->async_call_multipart(method, params, files, std::move(callback));
                 });
         }
 
         [[nodiscard]] std::vector<update> get_updates(get_updates_options options = {}) const {
             return wait<std::vector<update>>("api::get_updates",
                 [this, options = std::move(options)](auto callback) mutable {
-                    runtime_->client->get_updates(std::move(options),
+                    return runtime_->client->get_updates(std::move(options),
                         [callback = std::move(callback)](const error& err, const std::vector<update>& value) mutable {
                             callback(err, value);
                         });
@@ -190,10 +198,10 @@ namespace ashprenger::telegram::sync {
                         callback(err, value);
                     };
                     if (std::holds_alternative<std::int64_t>(chat))
-                        runtime_->client->send_message(std::get<std::int64_t>(chat), std::move(text),
+                        return runtime_->client->send_message(std::get<std::int64_t>(chat), std::move(text),
                             std::move(options), std::move(finish));
                     else
-                        runtime_->client->send_message(std::string_view(std::get<std::string>(chat)),
+                        return runtime_->client->send_message(std::string_view(std::get<std::string>(chat)),
                             std::move(text), std::move(options), std::move(finish));
                 });
         }
@@ -221,10 +229,10 @@ namespace ashprenger::telegram::sync {
                         callback(err, value);
                     };
                     if (std::holds_alternative<std::int64_t>(chat))
-                        runtime_->client->edit_message_text(std::get<std::int64_t>(chat), message_id,
+                        return runtime_->client->edit_message_text(std::get<std::int64_t>(chat), message_id,
                             std::move(text), std::move(options), std::move(finish));
                     else
-                        runtime_->client->edit_message_text(std::string_view(std::get<std::string>(chat)),
+                        return runtime_->client->edit_message_text(std::string_view(std::get<std::string>(chat)),
                             message_id, std::move(text), std::move(options), std::move(finish));
                 });
         }
@@ -235,9 +243,9 @@ namespace ashprenger::telegram::sync {
                     callback(err, value);
                 };
                 if (std::holds_alternative<std::int64_t>(chat))
-                    runtime_->client->delete_message(std::get<std::int64_t>(chat), message_id, std::move(finish));
+                    return runtime_->client->delete_message(std::get<std::int64_t>(chat), message_id, std::move(finish));
                 else
-                    runtime_->client->delete_message(std::string_view(std::get<std::string>(chat)), message_id,
+                    return runtime_->client->delete_message(std::string_view(std::get<std::string>(chat)), message_id,
                         std::move(finish));
             });
         }
@@ -249,9 +257,9 @@ namespace ashprenger::telegram::sync {
                         callback(err, value);
                     };
                     if (std::holds_alternative<std::int64_t>(chat))
-                        runtime_->client->send_chat_action(std::get<std::int64_t>(chat), action, std::move(finish));
+                        return runtime_->client->send_chat_action(std::get<std::int64_t>(chat), action, std::move(finish));
                     else
-                        runtime_->client->send_chat_action(std::string_view(std::get<std::string>(chat)), action,
+                        return runtime_->client->send_chat_action(std::string_view(std::get<std::string>(chat)), action,
                             std::move(finish));
                 });
         }
@@ -260,7 +268,7 @@ namespace ashprenger::telegram::sync {
             const bool show_alert = false) const {
             return wait<bool>("api::answer_callback_query",
                 [this, id = std::string(id), text = std::move(text), show_alert](auto callback) mutable {
-                    runtime_->client->answer_callback_query(id, std::move(text), show_alert, {}, 0,
+                    return runtime_->client->answer_callback_query(id, std::move(text), show_alert, {}, 0,
                         [callback = std::move(callback)](const error& err, bool value) mutable {
                             callback(err, value);
                         });
@@ -272,7 +280,7 @@ namespace ashprenger::telegram::sync {
             return wait<json::value>("api::answer_inline_query",
                 [this, id = std::string(id), results = std::move(results), cache_time, is_personal,
                     next_offset = std::move(next_offset)](auto callback) mutable {
-                    runtime_->client->answer_inline_query(id, std::move(results), cache_time, is_personal,
+                    return runtime_->client->answer_inline_query(id, std::move(results), cache_time, is_personal,
                         std::move(next_offset), std::move(callback));
                 });
         }
@@ -280,7 +288,7 @@ namespace ashprenger::telegram::sync {
         [[nodiscard]] std::string answer_web_app_query(const std::string_view id, json::value result) const {
             return wait<std::string>("api::answer_web_app_query",
                 [this, id = std::string(id), result = std::move(result)](auto callback) mutable {
-                    runtime_->client->answer_web_app_query(id, std::move(result),
+                    return runtime_->client->answer_web_app_query(id, std::move(result),
                         [callback = std::move(callback)](const error& err, const std::string& value) mutable {
                             callback(err, value);
                         });
@@ -298,18 +306,18 @@ namespace ashprenger::telegram::sync {
                     if (std::holds_alternative<std::string>(media)) {
                         const auto& id = std::get<std::string>(media);
                         if (std::holds_alternative<std::int64_t>(chat))
-                            runtime_->client->send_photo(std::get<std::int64_t>(chat), id, caption, options,
+                            return runtime_->client->send_photo(std::get<std::int64_t>(chat), id, caption, options,
                                 std::move(finish));
                         else
-                            runtime_->client->send_photo(std::string_view(std::get<std::string>(chat)), id, caption,
+                            return runtime_->client->send_photo(std::string_view(std::get<std::string>(chat)), id, caption,
                                 options, std::move(finish));
                     } else {
                         auto source = std::get<file_source>(media);
                         if (std::holds_alternative<std::int64_t>(chat))
-                            runtime_->client->send_photo(std::get<std::int64_t>(chat), std::move(source), caption,
+                            return runtime_->client->send_photo(std::get<std::int64_t>(chat), std::move(source), caption,
                                 options, std::move(finish));
                         else
-                            runtime_->client->send_photo(std::string_view(std::get<std::string>(chat)),
+                            return runtime_->client->send_photo(std::string_view(std::get<std::string>(chat)),
                                 std::move(source), caption, options, std::move(finish));
                     }
                 });
@@ -326,18 +334,18 @@ namespace ashprenger::telegram::sync {
                     if (std::holds_alternative<std::string>(media)) {
                         const auto& id = std::get<std::string>(media);
                         if (std::holds_alternative<std::int64_t>(chat))
-                            runtime_->client->send_document(std::get<std::int64_t>(chat), id, caption, options,
+                            return runtime_->client->send_document(std::get<std::int64_t>(chat), id, caption, options,
                                 std::move(finish));
                         else
-                            runtime_->client->send_document(std::string_view(std::get<std::string>(chat)), id,
+                            return runtime_->client->send_document(std::string_view(std::get<std::string>(chat)), id,
                                 caption, options, std::move(finish));
                     } else {
                         auto source = std::get<file_source>(media);
                         if (std::holds_alternative<std::int64_t>(chat))
-                            runtime_->client->send_document(std::get<std::int64_t>(chat), std::move(source), caption,
+                            return runtime_->client->send_document(std::get<std::int64_t>(chat), std::move(source), caption,
                                 options, std::move(finish));
                         else
-                            runtime_->client->send_document(std::string_view(std::get<std::string>(chat)),
+                            return runtime_->client->send_document(std::string_view(std::get<std::string>(chat)),
                                 std::move(source), caption, options, std::move(finish));
                     }
                 });
@@ -345,7 +353,7 @@ namespace ashprenger::telegram::sync {
 
         [[nodiscard]] file get_file(const std::string_view file_id) const {
             return wait<file>("api::get_file", [this, id = std::string(file_id)](auto callback) mutable {
-                runtime_->client->get_file(id,
+                return runtime_->client->get_file(id,
                     [callback = std::move(callback)](const error& err, const file& value) mutable {
                         callback(err, value);
                     });
@@ -354,7 +362,7 @@ namespace ashprenger::telegram::sync {
 
         [[nodiscard]] chat get_chat(const chat_ref& target) const {
             return wait<chat>("api::get_chat", [this, target](auto callback) mutable {
-                runtime_->client->get_chat(target,
+                return runtime_->client->get_chat(target,
                     [callback = std::move(callback)](const error& err, const chat& value) mutable {
                         callback(err, value);
                     });
@@ -364,7 +372,7 @@ namespace ashprenger::telegram::sync {
         [[nodiscard]] std::vector<bot_command> get_my_commands(std::string language_code = {}) const {
             return wait<std::vector<bot_command>>("api::get_my_commands",
                 [this, language_code = std::move(language_code)](auto callback) mutable {
-                    runtime_->client->get_my_commands(
+                    return runtime_->client->get_my_commands(
                         [callback = std::move(callback)](const error& err, const std::vector<bot_command>& value) mutable {
                             callback(err, value);
                         },
@@ -376,7 +384,7 @@ namespace ashprenger::telegram::sync {
             std::string language_code = {}) const {
             return wait<bool>("api::set_my_commands",
                 [this, commands, language_code = std::move(language_code)](auto callback) mutable {
-                    runtime_->client->set_my_commands(commands, std::move(language_code), std::nullopt,
+                    return runtime_->client->set_my_commands(commands, std::move(language_code), std::nullopt,
                         [callback = std::move(callback)](const error& err, bool value) mutable {
                             callback(err, value);
                         });
@@ -386,7 +394,7 @@ namespace ashprenger::telegram::sync {
         [[nodiscard]] std::string download_file(const std::string_view file_path) const {
             return wait<std::string>("api::download_file",
                 [this, path = std::string(file_path)](auto callback) mutable {
-                    runtime_->client->download_file(path,
+                    return runtime_->client->download_file(path,
                         [callback = std::move(callback)](const error& err, const std::string& value) mutable {
                             callback(err, value);
                         });
@@ -397,7 +405,7 @@ namespace ashprenger::telegram::sync {
             std::filesystem::path destination) const {
             return wait<bool>("api::download_file_to_path",
                 [this, path = std::string(file_path), destination = std::move(destination)](auto callback) mutable {
-                    runtime_->client->download_file_to_path(path, destination,
+                    return runtime_->client->download_file_to_path(path, destination,
                         [callback = std::move(callback)](const error& err, bool value) mutable {
                             callback(err, value);
                         });
@@ -406,7 +414,7 @@ namespace ashprenger::telegram::sync {
 
         [[nodiscard]] bool set_webhook(const set_webhook_args& args) const {
             return wait<bool>("api::set_webhook", [this, args](auto callback) mutable {
-                runtime_->client->set_webhook(args,
+                return runtime_->client->set_webhook(args,
                     [callback = std::move(callback)](const error& err, bool value) mutable {
                         callback(err, value);
                     });
@@ -415,7 +423,7 @@ namespace ashprenger::telegram::sync {
 
         [[nodiscard]] bool delete_webhook(const bool drop_pending_updates = false) const {
             return wait<bool>("api::delete_webhook", [this, drop_pending_updates](auto callback) mutable {
-                runtime_->client->delete_webhook(drop_pending_updates,
+                return runtime_->client->delete_webhook(drop_pending_updates,
                     [callback = std::move(callback)](const error& err, bool value) mutable {
                         callback(err, value);
                     });
@@ -426,7 +434,7 @@ namespace ashprenger::telegram::sync {
             const json::object& menu_button) const {
             return wait<bool>("api::set_chat_menu_button",
                 [this, chat_id, menu_button](auto callback) mutable {
-                    runtime_->client->set_chat_menu_button(chat_id, menu_button,
+                    return runtime_->client->set_chat_menu_button(chat_id, menu_button,
                         [callback = std::move(callback)](const error& err, bool value) mutable {
                             callback(err, value);
                         });
@@ -445,14 +453,16 @@ namespace ashprenger::telegram::sync {
             runtime_->ensure_not_io_thread(what);
             auto promise = std::make_shared<std::promise<std::pair<error, T>>>();
             auto future = promise->get_future();
-            starter([promise](const error& err, const T& value) mutable {
+            const http_client::request_id request_id = starter([promise](const error& err, const T& value) mutable {
                 try {
                     promise->set_value({err, value});
                 } catch (...) {
                 }
             });
             if (timeout_.count() > 0) {
-                if (future.wait_for(timeout_) != std::future_status::ready) {
+                if (future.wait_for(timeout_) != std::future_status::ready &&
+                    future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+                    if (request_id != 0) runtime_->client->cancel_request(request_id);
                     error err;
                     err.code = make_error_code(errc::request_timeout);
                     err.description = std::string(what) + " timed out";
@@ -484,7 +494,7 @@ namespace ashprenger::telegram::sync {
         [[nodiscard]] sync::api api() const { return sync::api(runtime_); }
         [[nodiscard]] const std::shared_ptr<telegram::api>& native_api() const noexcept { return runtime_->client; }
         [[nodiscard]] const std::shared_ptr<telegram::bot>& native_bot() const noexcept { return runtime_->router; }
-        [[nodiscard]] asio::io_context& io_context() const noexcept { return runtime_->io; }
+        [[nodiscard]] asio::io_context& io_context() const noexcept { return runtime_->state_->io; }
 
         // Handler registration mirrors telegram::bot; the same contexts and middlewares are used
         using subscription_id = telegram::bot::subscription_id;
@@ -554,6 +564,18 @@ namespace ashprenger::telegram::sync {
         subscription_id on_inline_query(inline_query_handler handler) {
             return on_io("bot::on_inline_query", [this, handler = std::move(handler)]() mutable {
                 return runtime_->router->on_inline_query(std::move(handler));
+            });
+        }
+        subscription_id on_chosen_inline_result(
+            std::function<void(const chosen_inline_result&, telegram::api&)> handler) {
+            return on_io("bot::on_chosen_inline_result", [this, handler = std::move(handler)]() mutable {
+                return runtime_->router->on_chosen_inline_result(std::move(handler));
+            });
+        }
+        subscription_id on_pre_checkout_query(
+            std::function<void(const pre_checkout_query&, telegram::api&)> handler) {
+            return on_io("bot::on_pre_checkout_query", [this, handler = std::move(handler)]() mutable {
+                return runtime_->router->on_pre_checkout_query(std::move(handler));
             });
         }
         subscription_id on_update(update_handler handler) {
@@ -628,7 +650,7 @@ namespace ashprenger::telegram::sync {
                 std::lock_guard lock(runtime_->stop_mutex);
                 runtime_->stop_requested = false;
             }
-            auto signal_set = std::make_shared<asio::signal_set>(runtime_->io);
+            auto signal_set = std::make_shared<asio::signal_set>(runtime_->state_->io);
             if (signals.size() != 0) {
                 for (const int signal : signals) signal_set->add(signal);
                 signal_set->async_wait([this, signal_set](const error_code& ec, int) {
@@ -639,7 +661,7 @@ namespace ashprenger::telegram::sync {
             runtime_->stop_cv.wait(lock, [this] { return runtime_->stop_requested; });
             lock.unlock();
             if (signals.size() != 0) {
-                asio::post(runtime_->io, [signal_set] { signal_set->cancel(); });
+                asio::post(runtime_->state_->io, [signal_set] { signal_set->cancel(); });
             }
         }
 

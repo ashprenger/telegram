@@ -12,6 +12,7 @@
 #define ASHPRENGER_TELEGRAM_HTTP_CLIENT_HPP
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -19,6 +20,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +52,10 @@ namespace ashprenger::telegram {
         bool keep_alive {true};
         std::size_t max_response_size {64 * 1024 * 1024};
         std::size_t max_header_size {64 * 1024};
+        // Retry once on a fresh connection when an idle keep-alive connection was stale (transport error before
+        // response). Non-idempotent requests (POST) are only retried when allow_non_idempotent_retry is enabled.
+        bool retry_stale_connection {true};
+        bool allow_non_idempotent_retry {false};
     };
 
     // One HTTP request. path is appended to the path prefix of base_url; headers are sent in addition to the
@@ -85,22 +92,80 @@ namespace ashprenger::telegram {
             std::string host_header;
         };
 
+        // ASCII token characters allowed in HTTP methods and header names (RFC 9110 tchar)
+        inline bool is_token_char(const unsigned char c) {
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) return true;
+            switch (c) {
+                case '!': case '#': case '$': case '%': case '&': case '\'': case '*': case '+':
+                case '-': case '.': case '^': case '_': case '`': case '|': case '~':
+                    return true;
+                default: return false;
+            }
+        }
+
+        inline bool valid_token(const std::string_view text) {
+            if (text.empty()) return false;
+            for (const unsigned char c : text)
+                if (!is_token_char(c)) return false;
+            return true;
+        }
+
+        // Header values may contain visible ASCII, spaces and tabs, but never CR/LF or other control bytes
+        inline bool valid_header_value(const std::string_view text) {
+            for (const unsigned char c : text) {
+                if ((c < 0x20 && c != '\t') || c == 0x7f) return false;
+            }
+            return true;
+        }
+
+        // Request target: no spaces, control bytes, CR/LF or non-ASCII
+        inline bool valid_request_target(const std::string_view text) {
+            for (const unsigned char c : text) {
+                if (c <= 0x20 || c == 0x7f || c >= 0x80) return false;
+            }
+            return true;
+        }
+
+        inline bool has_forbidden_url_char(const std::string_view text) {
+            for (const unsigned char c : text) {
+                if (c <= 0x20 || c == 0x7f || c >= 0x80) return true;
+            }
+            return false;
+        }
+
+        // Validates a full request (method, path, content type and custom headers) before it reaches the wire
+        inline bool valid_request(const http_client_request& request) {
+            if (!valid_token(request.method.empty() ? std::string_view("POST") : std::string_view(request.method)))
+                return false;
+            if (!valid_request_target(request.path)) return false;
+            if (!valid_header_value(request.content_type)) return false;
+            for (const auto& [name, value] : request.headers) {
+                if (!valid_token(name) || !valid_header_value(value)) return false;
+            }
+            return true;
+        }
+
         // Parses and validates a base URL (http/https, optional IPv6 brackets, optional port, no query/fragment)
         inline std::optional<parsed_url> parse_base_url(const std::string_view text) {
+            if (has_forbidden_url_char(text)) return std::nullopt;
             const auto scheme_end = text.find("://");
             if (scheme_end == std::string_view::npos) return std::nullopt;
             parsed_url result;
             result.scheme = std::string(text.substr(0, scheme_end));
+            for (char& c : result.scheme)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             if (result.scheme != "http" && result.scheme != "https") return std::nullopt;
             std::string_view rest = text.substr(scheme_end + 3);
             if (rest.empty()) return std::nullopt;
 
             const auto slash = rest.find_first_of("/?#");
             std::string_view authority = rest.substr(0, slash);
+            if (authority.find('@') != std::string_view::npos) return std::nullopt; // userinfo is not supported
             if (slash != std::string_view::npos) {
                 const char delimiter = rest[slash];
                 if (delimiter != '/') return std::nullopt; // query/fragment in a base URL is not supported
                 result.base_path = std::string(rest.substr(slash));
+                if (result.base_path.find_first_of("?#") != std::string::npos) return std::nullopt;
             }
             while (!result.base_path.empty() && result.base_path.back() == '/') result.base_path.pop_back();
             if (authority.empty()) return std::nullopt;
@@ -125,6 +190,13 @@ namespace ashprenger::telegram {
                 }
             }
             if (host.empty()) return std::nullopt;
+            // Host: letters/digits/dots/hyphens for DNS, colons/percent for IPv6, underscores for local names
+            for (const unsigned char c : host) {
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+                    c == '.' || c == '_' || c == ':' || c == '%')
+                    continue;
+                return std::nullopt;
+            }
             result.host = std::string(host);
 
             if (!port_text.empty()) {
@@ -168,43 +240,206 @@ namespace ashprenger::telegram {
     // thread. The client keeps itself alive while a request is in flight.
     class http_client : public std::enable_shared_from_this<http_client> {
     public:
+        using request_id = std::uint64_t;
+
+        // RAII owner of an id reserved by reserve_request_id(): releasing the reservation without take()/submit
+        // automatically discards the id, so a forgotten reservation cannot leak in the client's reserved set.
+        class request_reservation {
+        public:
+            request_reservation() = default;
+            request_reservation(const request_reservation&) = delete;
+            request_reservation& operator=(const request_reservation&) = delete;
+            request_reservation(request_reservation&& other) noexcept
+                : client_(std::move(other.client_)), id_(other.id_) {
+                other.id_ = 0;
+            }
+            request_reservation& operator=(request_reservation&& other) noexcept {
+                if (this != &other) {
+                    reset();
+                    client_ = std::move(other.client_);
+                    id_ = other.id_;
+                    other.id_ = 0;
+                }
+                return *this;
+            }
+            ~request_reservation() { reset(); }
+
+            [[nodiscard]] request_id id() const noexcept { return id_; }
+            [[nodiscard]] bool valid() const noexcept { return id_ != 0; }
+
+            // Transfers ownership of the id to the caller/async_request_with_id()
+            request_id take() noexcept {
+                const request_id value = id_;
+                id_ = 0;
+                return value;
+            }
+
+            void reset() noexcept;
+
+        private:
+            friend class http_client;
+            request_reservation(const std::weak_ptr<http_client>& client, const request_id id)
+                : client_(client), id_(id) {}
+
+            std::weak_ptr<http_client> client_;
+            request_id id_ {0};
+        };
+
         static std::shared_ptr<http_client> create(asio::any_io_executor executor, http_client_options options = {}) {
             return std::shared_ptr<http_client>(new http_client(std::move(executor), std::move(options)));
         }
 
         virtual ~http_client() = default;
 
+        // Reserves a unique request id for a request that will be submitted later (e.g. a multipart body being
+        // assembled on a background worker), so callers can already cancel it by id.
+        request_id allocate_request_id() {
+            const auto id = new_request_id();
+            std::lock_guard lock(ids_mutex_);
+            reserved_ids_.insert(id);
+            return id;
+        }
+
+        // Reserves an id with automatic cleanup via request_reservation (preferred over allocate_request_id())
+        [[nodiscard]] request_reservation reserve_request_id() {
+            return request_reservation(weak_from_this(), allocate_request_id());
+        }
+
+        // Releases a reserved id that will never be submitted (e.g. multipart assembly failed)
+        void discard_request_id(const request_id id) {
+            if (id == 0) return;
+            {
+                std::lock_guard lock(ids_mutex_);
+                reserved_ids_.erase(id);
+            }
+            auto self = shared_from_this();
+            asio::post(strand_, [this, self, id] { canceled_ids_.erase(id); });
+        }
+
         // Queues a request; may be called from any thread. The callback runs on the strand of the client.
         // Connections are reused (keep-alive) up to max_connections; extra requests wait in the queue.
-        void async_request(http_client_request request, http_callback_t callback) {
+        // Returns an id that can be passed to cancel_request(); 0 is never returned.
+        request_id async_request(http_client_request request, http_callback_t callback) {
+            return enqueue_request(new_request_id(), std::move(request), std::move(callback));
+        }
+
+        // Same as async_request() with an id obtained earlier from allocate_request_id()/reserve_request_id().
+        // Unknown/non-reserved ids return 0 and are rejected asynchronously with errc::invalid_request. The reserved
+        // check here is an early precheck; final ownership is claimed on the strand, so a concurrent
+        // discard_request_id() after the precheck may still turn the operation into invalid_request asynchronously.
+        request_id async_request_with_id(const request_id id, http_client_request request,
+            http_callback_t callback) {
+            if (id == 0) {
+                auto self = shared_from_this();
+                asio::post(strand_, [callback = std::move(callback)]() mutable {
+                    invoke_callback(callback, make_error_code(errc::invalid_request), {});
+                });
+                return 0;
+            }
+            bool reserved = false;
+            {
+                std::lock_guard lock(ids_mutex_);
+                reserved = reserved_ids_.contains(id);
+            }
+            if (!reserved) {
+                auto self = shared_from_this();
+                asio::post(strand_, [callback = std::move(callback)]() mutable {
+                    invoke_callback(callback, make_error_code(errc::invalid_request), {});
+                });
+                return 0;
+            }
+            return enqueue_request(id, std::move(request), std::move(callback), true);
+        }
+
+        // Cancels a queued or in-flight request by its id: the callback receives operation_aborted and the
+        // connection is dropped. For an id reserved with allocate_request_id() but not submitted yet (e.g. during
+        // an off-thread multipart build) cancellation is remembered until async_request_with_id(). Unknown or
+        // already finished ids are ignored.
+        void cancel_request(const request_id id) {
+            if (id == 0) return;
             auto self = shared_from_this();
-            asio::post(strand_, [this, self, request = std::move(request), callback = std::move(callback)]() mutable {
-                if (config_error_) {
-                    if (callback) callback(config_error_, {});
-                    return;
+            asio::post(strand_, [this, self, id] {
+                bool found = false;
+                for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+                    if ((*it)->id != id) continue;
+                    auto state = std::move(*it);
+                    queue_.erase(it);
+                    state->finished = true;
+                    found = true;
+                    if (state->callback) {
+                        const auto callback = std::move(state->callback);
+                        invoke_callback(callback, make_error_code(asio::error::operation_aborted), {});
+                    }
+                    break;
                 }
-                auto state = std::make_shared<request_state>();
-                state->request = std::move(request);
-                state->callback = std::move(callback);
-                queue_.push_back(std::move(state));
-                pump();
+                if (!found) {
+                    for (auto it = connections_.begin(); it != connections_.end(); ++it) {
+                        auto& connection = *it;
+                        if (!connection->active || connection->active->id != id) continue;
+                        auto state = std::move(connection->active);
+                        connection->busy = false;
+                        connection->connected = false;
+                        state->finished = true;
+                        if (state->timer) state->timer->cancel();
+                        if (connection->stream) connection->stream->disconnect();
+                        connections_.erase(it);
+                        found = true;
+                        if (state->callback) {
+                            const auto callback = std::move(state->callback);
+                            invoke_callback(callback, make_error_code(asio::error::operation_aborted), {});
+                        }
+                        pump();
+                        break;
+                    }
+                }
+                if (!found) {
+                    bool reserved = false;
+                    {
+                        std::lock_guard lock(ids_mutex_);
+                        reserved = reserved_ids_.contains(id);
+                    }
+                    if (reserved) canceled_ids_.insert(id);
+                }
             });
         }
 
-        // Closes the connections and fails the queued requests with asio::error::operation_aborted
+        // Closes the connections and fails both queued and in-flight requests with asio::error::operation_aborted.
+        // Requests submitted after shutdown() are rejected with operation_aborted as well.
         void shutdown() {
             auto self = shared_from_this();
             asio::post(strand_, [this, self] {
                 closing_ = true;
-                for (auto& state : queue_) {
-                    if (state->callback) state->callback(make_error_code(asio::error::operation_aborted), {});
-                }
+                canceled_ids_.clear();
+                // reserved_ids_ is intentionally kept: pending off-thread builds will submit their id later and must
+                // receive operation_aborted (closing_) rather than invalid_request. Ids are erased on submission or
+                // discard_request_id().
+                auto queued = std::move(queue_);
                 queue_.clear();
-                for (auto& connection : connections_) {
-                    connection->connected = false;
-                    if (connection->stream) connection->stream->disconnect();
+                for (auto& state : queued) {
+                    state->finished = true;
+                    if (state->callback) {
+                        const auto callback = std::move(state->callback);
+                        invoke_callback(callback, make_error_code(asio::error::operation_aborted), {});
+                    }
                 }
+                auto connections = std::move(connections_);
                 connections_.clear();
+                for (auto& connection : connections) {
+                    connection->connected = false;
+                    const auto state = std::move(connection->active);
+                    connection->busy = false;
+                    if (state) {
+                        state->finished = true;
+                        if (state->timer) state->timer->cancel();
+                        if (connection->stream) connection->stream->disconnect();
+                        if (state->callback) {
+                            const auto callback = std::move(state->callback);
+                            invoke_callback(callback, make_error_code(asio::error::operation_aborted), {});
+                        }
+                    } else if (connection->stream) {
+                        connection->stream->disconnect();
+                    }
+                }
             });
         }
 
@@ -214,16 +449,20 @@ namespace ashprenger::telegram {
         [[nodiscard]] const std::optional<detail::parsed_url>& url() const { return url_; }
 
     private:
+        struct request_state;
+
         // One pooled TCP/TLS connection with its busy flag
         struct connection : std::enable_shared_from_this<connection> {
             std::weak_ptr<http_client> client;
             std::shared_ptr<streams::tcp_stream> stream;
+            std::shared_ptr<request_state> active; // request currently using this connection (for shutdown)
             bool connected {false};
             bool busy {false};
         };
 
         // Parsing state of one in-flight request (response headers, body, chunked decoder state)
         struct request_state {
+            request_id id {0};
             http_client_request request;
             http_callback_t callback;
             std::shared_ptr<connection> connection;
@@ -235,6 +474,10 @@ namespace ashprenger::telegram {
             bool chunked {false};
             bool keep_alive {false};
             bool finished {false};
+            bool reused_connection {false};
+            bool retried {false};
+            bool force_fresh {false};
+            bool response_started {false};
             int status {0};
             std::size_t chunk_size {0};
             std::size_t trailer_lines {0};
@@ -269,12 +512,14 @@ namespace ashprenger::telegram {
             while (!queue_.empty()) {
                 auto state = queue_.front();
 
-                // An idle connection that is still open
+                // An idle connection that is still open (a retried request always gets a fresh connection)
                 std::shared_ptr<connection> idle;
-                for (auto& connection : connections_) {
-                    if (!connection->busy && connection->connected) {
-                        idle = connection;
-                        break;
+                if (!state->force_fresh) {
+                    for (auto& connection : connections_) {
+                        if (!connection->busy && connection->connected) {
+                            idle = connection;
+                            break;
+                        }
                     }
                 }
                 if (idle) {
@@ -290,6 +535,7 @@ namespace ashprenger::telegram {
                     connection->busy = true;
                     connection->connected = false;
                     state->connection = connection;
+                    connection->active = state;
                     connection->stream->async_connect([self, connection, state](
                         const error_code& ec, const asio::ip::tcp::endpoint&) {
                         auto client = self;
@@ -312,7 +558,72 @@ namespace ashprenger::telegram {
         void start_request(const std::shared_ptr<connection>& connection, const std::shared_ptr<request_state>& state) {
             connection->busy = true;
             state->connection = connection;
+            state->reused_connection = true;
+            connection->active = state;
             send_request(connection, state);
+        }
+
+        request_id new_request_id() {
+            return next_request_id_.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+
+        // Shared body of async_request()/async_request_with_id()
+        request_id enqueue_request(const request_id id, http_client_request request, http_callback_t callback,
+            const bool requires_reserved = false) {
+            auto self = shared_from_this();
+            asio::post(strand_, [this, self, id, requires_reserved, request = std::move(request),
+                                    callback = std::move(callback)]() mutable {
+                    bool valid_id = id != 0;
+                    {
+                        std::lock_guard lock(ids_mutex_);
+                        if (requires_reserved) valid_id = valid_id && reserved_ids_.erase(id) != 0;
+                        else reserved_ids_.erase(id);
+                    }
+                    if (!valid_id) {
+                        invoke_callback(callback, make_error_code(errc::invalid_request), {});
+                        return;
+                    }
+                    if (canceled_ids_.erase(id) != 0 || closing_) {
+                        invoke_callback(callback, make_error_code(asio::error::operation_aborted), {});
+                        return;
+                    }
+                    if (config_error_) {
+                        invoke_callback(callback, config_error_, {});
+                        return;
+                    }
+                    if (!detail::valid_request(request)) {
+                        invoke_callback(callback, make_error_code(errc::invalid_request), {});
+                        return;
+                    }
+                    auto state = std::make_shared<request_state>();
+                    state->id = id;
+                    state->request = std::move(request);
+                    state->callback = std::move(callback);
+                    queue_.push_back(std::move(state));
+                    pump();
+                });
+            return id;
+        }
+
+        static bool is_idempotent_method(const std::string_view method) {
+            const std::string upper = [&] {
+                std::string text(method);
+                for (char& c : text)
+                    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+                return text;
+            }();
+            return upper == "GET" || upper == "HEAD" || upper == "PUT" || upper == "DELETE" || upper == "OPTIONS" ||
+                upper == "TRACE";
+        }
+
+        // Invokes a user callback without letting its exception escape into an Asio handler or finish_request()
+        static void invoke_callback(const http_callback_t& callback, const error_code& ec,
+            const http_client_response& response) noexcept {
+            if (!callback) return;
+            try {
+                callback(ec, response);
+            } catch (...) {
+            }
         }
 
         // Serializes the HTTP/1.1 request, starts the timeout timer and writes it to the stream
@@ -389,6 +700,7 @@ namespace ashprenger::telegram {
                 fail_connection(connection, state, ec);
                 return;
             }
+            state->response_started = true;
             const std::string header = connection->stream->take(size);
             if (header.size() < 4) {
                 fail_connection(connection, state, make_error_code(errc::invalid_response), false);
@@ -415,7 +727,8 @@ namespace ashprenger::telegram {
             const auto status_text = remaining.substr(0, status_end);
             const auto [ptr, parse_ec] = std::from_chars(status_text.data(), status_text.data() + status_text.size(),
                 status);
-            if (parse_ec != std::errc {} || ptr != status_text.data() + status_text.size()) {
+            if (parse_ec != std::errc {} || ptr != status_text.data() + status_text.size() ||
+                status < 100 || status > 599) {
                 fail_connection(connection, state, make_error_code(errc::invalid_response), false);
                 return;
             }
@@ -423,6 +736,8 @@ namespace ashprenger::telegram {
             bool has_length = false;
             std::size_t content_length = 0;
             bool chunked = false;
+            bool has_transfer_encoding = false;
+            bool has_content_encoding = false;
             std::string connection_header;
             std::size_t position = status_line.size();
             while (position < view.size()) {
@@ -441,6 +756,10 @@ namespace ashprenger::telegram {
                 const auto value = detail::trim(line.substr(colon + 1));
                 state->response_headers[name] = std::string(value);
                 if (name == "content-length") {
+                    if (has_length) {
+                        fail_connection(connection, state, make_error_code(errc::invalid_response), false);
+                        return;
+                    }
                     std::size_t parsed = 0;
                     const auto [p, e] = std::from_chars(value.data(), value.data() + value.size(), parsed);
                     if (e != std::errc {} || p != value.data() + value.size()) {
@@ -450,14 +769,38 @@ namespace ashprenger::telegram {
                     has_length = true;
                     content_length = parsed;
                 } else if (name == "transfer-encoding") {
-                    if (detail::to_lower(std::string(value)).find("chunked") != std::string::npos) chunked = true;
+                    if (has_transfer_encoding) {
+                        fail_connection(connection, state, make_error_code(errc::invalid_response), false);
+                        return;
+                    }
+                    has_transfer_encoding = true;
+                    const std::string encoding = detail::to_lower(std::string(value));
+                    if (encoding != "chunked") {
+                        fail_connection(connection, state, make_error_code(errc::invalid_response), false);
+                        return;
+                    }
+                    chunked = true;
+                } else if (name == "content-encoding") {
+                    if (has_content_encoding) {
+                        fail_connection(connection, state, make_error_code(errc::invalid_response), false);
+                        return;
+                    }
+                    has_content_encoding = true;
+                    const std::string encoding = detail::to_lower(std::string(value));
+                    if (!encoding.empty() && encoding != "identity") {
+                        // Compressed responses are not supported
+                        fail_connection(connection, state, make_error_code(errc::invalid_response), false);
+                        return;
+                    }
                 } else if (name == "connection") {
                     connection_header = detail::to_lower(std::string(value));
                 }
             }
 
-            // 1xx informational answers (e.g. 100 Continue) are followed by the real response
+            // 1xx informational answers (e.g. 100 Continue) are followed by the real response; their headers must
+            // not leak into the final response
             if (status >= 100 && status < 200 && status != 101) {
+                state->response_headers.clear();
                 read_header(connection, state);
                 return;
             }
@@ -467,9 +810,24 @@ namespace ashprenger::telegram {
             if (connection_header.find("close") != std::string::npos) keep_alive = false;
             else if (connection_header.find("keep-alive") != std::string::npos) keep_alive = true;
             state->keep_alive = state->request.keep_alive && options_.keep_alive && keep_alive;
+            state->status = status;
+
+            // 204/304 responses and HEAD requests have no body even if the headers advertise a length
+            const std::string method_upper = [&] {
+                std::string text = state->request.method.empty() ? std::string("POST") : state->request.method;
+                for (char& c : text)
+                    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+                return text;
+            }();
+            if (status == 204 || status == 304 || method_upper == "HEAD") {
+                http_client_response response {state->status, {}, state->response_headers};
+                const bool has_framing = chunked || (has_length && content_length > 0);
+                finish_request(connection, state, {}, response, state->keep_alive && !has_framing);
+                return;
+            }
+
             state->chunked = chunked;
             state->content_length = content_length;
-            state->status = status;
 
             if (chunked) {
                 read_chunk_size(connection, state);
@@ -607,6 +965,40 @@ namespace ashprenger::telegram {
         // Drops the connection (optionally keeping it marked connected) and fails the request
         void fail_connection(const std::shared_ptr<connection>& connection, const std::shared_ptr<request_state>& state,
             const error_code& ec, const bool mark_disconnected = true) {
+            // A stale keep-alive connection may have been closed by the server while idle. Retry once on a fresh
+            // connection if the response has not started yet and the error is a transport error (not a protocol
+            // error, timeout or cancellation).
+            const bool retry_allowed = options_.retry_stale_connection &&
+                (options_.allow_non_idempotent_retry || is_idempotent_method(state ? state->request.method : ""));
+            if (state && !state->finished && retry_allowed && state->reused_connection && !state->retried &&
+                !state->response_started && !closing_ && ec != asio::error::operation_aborted &&
+                ec.category() != error_category() &&
+                (!connection->stream || connection->stream->available() == 0)) {
+                if (connection->stream) connection->stream->disconnect();
+                connection->connected = false;
+                connection->busy = false;
+                if (connection->active == state) connection->active.reset();
+                std::erase(connections_, connection);
+                if (state->timer) state->timer->cancel();
+                state->retried = true;
+                state->reused_connection = false;
+                state->force_fresh = true;
+                state->response_started = false;
+                state->response_body.clear();
+                state->response_headers.clear();
+                state->content_length = 0;
+                state->chunked = false;
+                state->keep_alive = false;
+                state->status = 0;
+                state->chunk_size = 0;
+                state->trailer_lines = 0;
+                state->wire.reset();
+                state->timer.reset();
+                state->connection.reset();
+                queue_.push_front(state);
+                pump();
+                return;
+            }
             if (connection->stream) connection->stream->disconnect();
             if (mark_disconnected) connection->connected = false;
             finish_request(connection, state, ec, {}, false);
@@ -620,6 +1012,7 @@ namespace ashprenger::telegram {
             state->finished = true;
             if (state->timer) state->timer->cancel();
             connection->busy = false;
+            if (connection->active == state) connection->active.reset();
 
             const bool can_reuse = reusable && connection->connected && connection->stream &&
                 connection->stream->connected() && connection->stream->available() == 0 && !closing_;
@@ -631,7 +1024,7 @@ namespace ashprenger::telegram {
 
             if (state->callback) {
                 const auto callback = std::move(state->callback);
-                callback(ec, response);
+                invoke_callback(callback, ec, response);
             }
             pump();
         }
@@ -643,8 +1036,19 @@ namespace ashprenger::telegram {
         error_code config_error_ {};
         std::vector<std::shared_ptr<connection>> connections_;
         std::deque<std::shared_ptr<request_state>> queue_;
+        std::set<request_id> canceled_ids_;
+        std::mutex ids_mutex_;
+        std::set<request_id> reserved_ids_;
+        std::atomic<request_id> next_request_id_ {0};
         bool closing_ {false};
     };
+
+    inline void http_client::request_reservation::reset() noexcept {
+        if (id_ == 0) return;
+        const request_id value = id_;
+        id_ = 0;
+        if (const auto client = client_.lock()) client->discard_request_id(value);
+    }
 
 } // namespace ashprenger::telegram
 

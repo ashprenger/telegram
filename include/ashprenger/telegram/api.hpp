@@ -10,6 +10,8 @@
 #ifndef ASHPRENGER_TELEGRAM_API_HPP
 #define ASHPRENGER_TELEGRAM_API_HPP
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -17,9 +19,13 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -37,6 +43,104 @@
 #include "types.hpp"
 
 namespace ashprenger::telegram {
+
+    namespace detail {
+        // Runs a user callback without letting its exception escape into an Asio handler or the io thread
+        template <typename Function>
+        inline void invoke_safely(Function&& function) noexcept {
+            try {
+                std::forward<Function>(function)();
+            } catch (...) {
+            }
+        }
+
+        // Sanitizes a quoted parameter of a Content-Disposition/Content-Type multipart header: drops CR/LF and
+        // escapes backslashes and quotes so an arbitrary filename cannot break or inject multipart headers.
+        inline std::string multipart_parameter(const std::string_view value) {
+            std::string result;
+            result.reserve(value.size());
+            for (const char c : value) {
+                if (c == '\r' || c == '\n') continue;
+                if (c == '"' || c == '\\') result.push_back('\\');
+                result.push_back(c);
+            }
+            return result;
+        }
+
+        // Removes CR/LF from a header value (e.g. user supplied Content-Type) to prevent header injection
+        inline std::string single_line_header_value(const std::string_view value) {
+            std::string result;
+            result.reserve(value.size());
+            for (const char c : value)
+                if (c != '\r' && c != '\n') result.push_back(c);
+            return result;
+        }
+
+        // Percent-encodes a Telegram file_path for the download URL and rejects '.'/'..' segments and empty paths
+        inline std::optional<std::string> encode_download_path(const std::string_view path) {
+            if (path.empty()) return std::nullopt;
+            static constexpr char digits[] = "0123456789ABCDEF";
+            std::string result;
+            result.reserve(path.size());
+            std::size_t start = 0;
+            while (true) {
+                const auto slash = path.find('/', start);
+                const auto segment = path.substr(start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
+                if (segment.empty() || segment == "." || segment == "..") return std::nullopt;
+                for (const unsigned char c : segment) {
+                    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+                        c == '_' || c == '.' || c == '~') {
+                        result.push_back(static_cast<char>(c));
+                    } else {
+                        result.push_back('%');
+                        result.push_back(digits[c >> 4]);
+                        result.push_back(digits[c & 0x0F]);
+                    }
+                }
+                if (slash == std::string_view::npos) break;
+                result.push_back('/');
+                start = slash + 1;
+            }
+            return result;
+        }
+    } // namespace detail
+
+    namespace detail {
+        struct file_pool_state {
+            std::mutex mutex;
+            std::size_t requested_workers {0};
+            std::unique_ptr<asio::thread_pool> pool;
+        };
+
+        inline file_pool_state& file_pool_state_instance() {
+            static file_pool_state state;
+            return state;
+        }
+    } // namespace detail
+
+    // Configures the process-wide worker pool used for local file reads, multipart body assembly and
+    // download_file_to_path writes. Must be called before the first upload/download; workers == 0 restores the
+    // default (2..8 threads by hardware_concurrency).
+    inline void set_file_pool_workers(const std::size_t workers) {
+        auto& state = detail::file_pool_state_instance();
+        std::lock_guard lock(state.mutex);
+        if (state.pool) throw std::logic_error("set_file_pool_workers: file pool is already running");
+        state.requested_workers = workers;
+    }
+
+    inline asio::thread_pool& api_detail_file_pool() {
+        auto& state = detail::file_pool_state_instance();
+        std::lock_guard lock(state.mutex);
+        if (!state.pool) {
+            std::size_t workers = state.requested_workers;
+            if (workers == 0) {
+                const unsigned hw = std::thread::hardware_concurrency();
+                workers = std::max<unsigned>(2, std::min<unsigned>(8, hw ? hw : 2));
+            }
+            state.pool = std::make_unique<asio::thread_pool>(static_cast<unsigned>(workers));
+        }
+        return *state.pool;
+    }
 
     // Configuration of the Bot API client: base URL, TLS options, timeouts, connection pool and response limit.
     // The default base_url is the public Telegram Bot API; point it to http://127.0.0.1:8081 for the local Bot API
@@ -164,68 +268,73 @@ namespace ashprenger::telegram {
         [[nodiscard]] const api_options& options() const { return options_; }
         [[nodiscard]] const std::shared_ptr<http_client>& client() const { return client_; }
 
+        // Cancels an API operation started by this client (the underlying HTTP request and, for download_file_to_path,
+        // the background file write); the operation callback is called with operation_aborted.
+        void cancel_request(const http_client::request_id id) {
+            if (id == 0) return;
+            std::shared_ptr<std::atomic<bool>> flag;
+            {
+                std::lock_guard lock(cancel_mutex_);
+                if (const auto it = cancel_flags_.find(id); it != cancel_flags_.end()) flag = it->second;
+            }
+            if (flag) flag->store(true);
+            client_->cancel_request(id);
+        }
+
         // Calls any Bot API method with a JSON object of parameters. The callback receives the "result" member.
-        void async_call(const std::string_view method, json::object params, result_cb callback) {
-            call_json(method, params.dump(), std::chrono::milliseconds::zero(), std::move(callback));
+        http_client::request_id async_call(const std::string_view method, json::object params, result_cb callback) {
+            return call_json(method, params.dump(), std::chrono::milliseconds::zero(), std::move(callback));
         }
 
-        void async_call(const std::string_view method, json::object params, std::chrono::milliseconds timeout,
+        http_client::request_id async_call(const std::string_view method, json::object params, std::chrono::milliseconds timeout,
             result_cb callback) {
-            call_json(method, params.dump(), timeout, std::move(callback));
+            return call_json(method, params.dump(), timeout, std::move(callback));
         }
 
-        // Calls a method with multipart/form-data (sendDocument, sendPhoto, ... with a local file)
-        void async_call_multipart(const std::string_view method, const json::object& params,
+        // Calls a method with multipart/form-data (sendDocument, sendPhoto, ... with a local file). The multipart
+        // body is assembled on the background file worker, so large payloads do not block the caller or io thread.
+        http_client::request_id async_call_multipart(const std::string_view method, const json::object& params,
             const std::vector<file_upload>& files, result_cb callback) {
-            const std::string boundary = "----ashprenger" + detail::hex_encode(detail::random_bytes(16));
-            std::string body;
-            auto append_field = [&body, &boundary](const std::string_view name, const std::string_view value) {
-                body.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"").append(name)
-                    .append("\"\r\n\r\n").append(value).append("\r\n");
-            };
-            for (const auto& [name, value] : params) {
-                if (value.is_null()) continue;
-                if (value.is_string()) append_field(name, value.as_string());
-                else append_field(name, value.dump());
-            }
-            for (const auto& upload : files) {
-                body.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"")
-                    .append(upload.field_name).append("\"; filename=\"").append(upload.filename)
-                    .append("\"\r\nContent-Type: ").append(upload.content_type).append("\r\n\r\n")
-                    .append(upload.data).append("\r\n");
-            }
-            body.append("--").append(boundary).append("--\r\n");
-            call_raw(method, "multipart/form-data; boundary=" + boundary, std::move(body),
-                std::chrono::milliseconds::zero(), std::move(callback));
+            auto reservation = client_->reserve_request_id();
+            auto self = shared_from_this();
+            auto params_ptr = std::make_shared<json::object>(params);
+            auto files_ptr = std::make_shared<std::vector<file_upload>>(files);
+            auto callback_ptr = std::make_shared<result_cb>(std::move(callback));
+            std::string method_copy(method);
+            const http_client::request_id request_id = reservation.take();
+            return async_call_multipart_prepared(self, request_id, std::move(method_copy), std::move(params_ptr),
+                std::move(files_ptr), std::move(callback_ptr));
         }
 
         // ---------------------------------------------------------------- typed methods
         // getMe: the bot itself (id, username, name, capabilities)
-        void get_me(user_cb callback) {
-            async_call("getMe", {}, [callback = std::move(callback)](const error& err, const json::value& result) {
+        http_client::request_id get_me(user_cb callback) {
+            return async_call("getMe", {}, [callback = std::move(callback)](const error& err, const json::value& result) {
                 deliver<user>(err, result, callback);
             });
         }
 
         // getUpdates with the long polling timeout plus api_options::polling_grace
-        void get_updates(get_updates_options options, updates_cb callback) {
+        http_client::request_id get_updates(get_updates_options options, updates_cb callback) {
             json::object params;
             params.set("offset", options.offset).set("limit", options.limit).set("timeout", options.timeout_seconds);
             if (!options.allowed_updates.empty()) params.set("allowed_updates", options.allowed_updates);
             const auto timeout = std::chrono::seconds(options.timeout_seconds) + options_.polling_grace;
-            call_json("getUpdates", params.dump(), timeout,
+            return call_json("getUpdates", params.dump(), timeout,
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (err) {
                         if (callback) callback(err, {});
                         return;
                     }
                     try {
-                        std::vector<update> updates;
-                        if (result.is_array()) {
-                            updates.reserve(result.size());
-                            for (const auto& item : result)
-                                if (item.is_object()) updates.push_back(update::from_json(item));
+                        if (!result.is_array()) {
+                            if (callback) callback(invalid_response_error("getUpdates result is not an array"), {});
+                            return;
                         }
+                        std::vector<update> updates;
+                        updates.reserve(result.size());
+                        for (const auto& item : result)
+                            if (item.is_object()) updates.push_back(update::from_json(item));
                         if (callback) callback({}, updates);
                     } catch (const std::exception& exception) {
                         if (callback) callback(invalid_response_error(exception.what()), {});
@@ -234,66 +343,66 @@ namespace ashprenger::telegram {
         }
 
         // Short form of get_updates(options): offset and timeout in seconds
-        void get_updates(const std::int64_t offset, const int timeout_seconds, updates_cb callback) {
+        http_client::request_id get_updates(const std::int64_t offset, const int timeout_seconds, updates_cb callback) {
             get_updates_options options;
             options.offset = offset;
             options.timeout_seconds = timeout_seconds;
-            get_updates(std::move(options), std::move(callback));
+            return get_updates(std::move(options), std::move(callback));
         }
 
         // sendMessage to a numeric chat id or to @username/channel name; the text is forwarded as is
-        void send_message(const std::int64_t chat_id, std::string text, send_options options = {},
+        http_client::request_id send_message(const std::int64_t chat_id, std::string text, send_options options = {},
             message_cb callback = {}) {
-            send_message_impl(json::value(chat_id), std::move(text), options, std::move(callback));
+            return send_message_impl(json::value(chat_id), std::move(text), options, std::move(callback));
         }
 
-        void send_message(const std::string_view chat_id, std::string text, send_options options = {},
+        http_client::request_id send_message(const std::string_view chat_id, std::string text, send_options options = {},
             message_cb callback = {}) {
-            send_message_impl(json::value(std::string(chat_id)), std::move(text), options, std::move(callback));
+            return send_message_impl(json::value(std::string(chat_id)), std::move(text), options, std::move(callback));
         }
 
-        void send_message(const std::int64_t chat_id, std::string text, message_cb callback) {
-            send_message_impl(json::value(chat_id), std::move(text), {}, std::move(callback));
+        http_client::request_id send_message(const std::int64_t chat_id, std::string text, message_cb callback) {
+            return send_message_impl(json::value(chat_id), std::move(text), {}, std::move(callback));
         }
 
-        void send_message(const std::string_view chat_id, std::string text, message_cb callback) {
-            send_message_impl(json::value(std::string(chat_id)), std::move(text), {}, std::move(callback));
+        http_client::request_id send_message(const std::string_view chat_id, std::string text, message_cb callback) {
+            return send_message_impl(json::value(std::string(chat_id)), std::move(text), {}, std::move(callback));
         }
 
         // editMessageText: replaces the text of a message sent by the bot (or an inline message)
-        void edit_message_text(const std::int64_t chat_id, const std::int64_t message_id, std::string text,
+        http_client::request_id edit_message_text(const std::int64_t chat_id, const std::int64_t message_id, std::string text,
             send_options options = {}, result_cb callback = {}) {
-            edit_message_text_impl(json::value(chat_id), message_id, std::move(text), options, std::move(callback));
+            return edit_message_text_impl(json::value(chat_id), message_id, std::move(text), options, std::move(callback));
         }
 
-        void edit_message_text(const std::string_view chat_id, const std::int64_t message_id, std::string text,
+        http_client::request_id edit_message_text(const std::string_view chat_id, const std::int64_t message_id, std::string text,
             send_options options = {}, result_cb callback = {}) {
-            edit_message_text_impl(json::value(std::string(chat_id)), message_id, std::move(text), options,
+            return edit_message_text_impl(json::value(std::string(chat_id)), message_id, std::move(text), options,
                 std::move(callback));
         }
 
         // deleteMessage: removes a message (allowed for own messages and admins in groups)
-        void delete_message(const std::int64_t chat_id, const std::int64_t message_id, bool_cb callback = {}) {
+        http_client::request_id delete_message(const std::int64_t chat_id, const std::int64_t message_id, bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_id).set("message_id", message_id);
-            async_call("deleteMessage", std::move(params),
+            return async_call("deleteMessage", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
         // sendChatAction: shows "typing", "upload_photo", ... to the user for a few seconds
-        void send_chat_action(const std::int64_t chat_id, const std::string_view action, bool_cb callback = {}) {
+        http_client::request_id send_chat_action(const std::int64_t chat_id, const std::string_view action, bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_id).set("action", std::string(action));
-            async_call("sendChatAction", std::move(params),
+            return async_call("sendChatAction", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
         // answerCallbackQuery: stops the progress indicator of an inline button and optionally shows a toast/alert
-        void answer_callback_query(const std::string_view callback_query_id, std::string text = {},
+        http_client::request_id answer_callback_query(const std::string_view callback_query_id, std::string text = {},
             const bool show_alert = false, const std::string_view url = {}, const int cache_time = 0,
             bool_cb callback = {}) {
             json::object params;
@@ -302,14 +411,14 @@ namespace ashprenger::telegram {
             if (show_alert) params.set("show_alert", true);
             if (!url.empty()) params.set("url", std::string(url));
             if (cache_time > 0) params.set("cache_time", cache_time);
-            async_call("answerCallbackQuery", std::move(params),
+            return async_call("answerCallbackQuery", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
         // answerInlineQuery: the list of InlineQueryResult objects for an inline query
-        void answer_inline_query(const std::string_view inline_query_id, json::array results,
+        http_client::request_id answer_inline_query(const std::string_view inline_query_id, json::array results,
             const int cache_time = 0, const bool is_personal = false, std::string next_offset = {},
             result_cb callback = {}) {
             json::object params;
@@ -317,15 +426,15 @@ namespace ashprenger::telegram {
             if (cache_time > 0) params.set("cache_time", cache_time);
             if (is_personal) params.set("is_personal", true);
             if (!next_offset.empty()) params.set("next_offset", std::move(next_offset));
-            async_call("answerInlineQuery", std::move(params), std::move(callback));
+            return async_call("answerInlineQuery", std::move(params), std::move(callback));
         }
 
         // Answers a query of a Mini App that sent its result through Telegram.WebApp.sendData / answerWebAppQuery.
         // result is an InlineQueryResult object (e.g. {"type":"article","id":"1","title":...,"input_message_content":...})
-        void answer_web_app_query(const std::string_view web_app_query_id, json::value result, string_cb callback) {
+        http_client::request_id answer_web_app_query(const std::string_view web_app_query_id, json::value result, string_cb callback) {
             json::object params;
             params.set("web_app_query_id", std::string(web_app_query_id)).set("result", std::move(result));
-            async_call("answerWebAppQuery", std::move(params),
+            return async_call("answerWebAppQuery", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& response) {
                     if (err) {
                         if (callback) callback(err, {});
@@ -342,7 +451,7 @@ namespace ashprenger::telegram {
         }
 
         // setWebhook: Telegram POSTs updates to url; secret_token is echoed in X-Telegram-Bot-Api-Secret-Token
-        void set_webhook(const std::string_view url, const std::string_view secret_token = {},
+        http_client::request_id set_webhook(const std::string_view url, const std::string_view secret_token = {},
             const std::vector<std::string>& allowed_updates = {}, const bool drop_pending_updates = false,
             bool_cb callback = {}) {
             json::object params;
@@ -350,100 +459,100 @@ namespace ashprenger::telegram {
             if (!secret_token.empty()) params.set("secret_token", std::string(secret_token));
             if (!allowed_updates.empty()) params.set("allowed_updates", allowed_updates);
             if (drop_pending_updates) params.set("drop_pending_updates", true);
-            async_call("setWebhook", std::move(params),
+            return async_call("setWebhook", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
         // deleteWebhook: switches back to long polling; drop_pending_updates discards queued updates
-        void delete_webhook(const bool drop_pending_updates = false, bool_cb callback = {}) {
+        http_client::request_id delete_webhook(const bool drop_pending_updates = false, bool_cb callback = {}) {
             json::object params;
             if (drop_pending_updates) params.set("drop_pending_updates", true);
-            async_call("deleteWebhook", std::move(params),
+            return async_call("deleteWebhook", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
         // setChatMenuButton: the menu button of the bot (chat_id empty) or of one private chat
-        void set_chat_menu_button(const std::optional<std::int64_t> chat_id, const json::object& menu_button,
+        http_client::request_id set_chat_menu_button(const std::optional<std::int64_t> chat_id, const json::object& menu_button,
             bool_cb callback = {}) {
             json::object params;
             if (chat_id) params.set("chat_id", *chat_id);
             params.set("menu_button", menu_button);
-            async_call("setChatMenuButton", std::move(params),
+            return async_call("setChatMenuButton", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (callback) callback(err, !err && (!result.is_boolean() || result.as_bool()));
                 });
         }
 
-        void set_chat_menu_button(const json::object& menu_button, bool_cb callback = {}) {
-            set_chat_menu_button(std::nullopt, menu_button, std::move(callback));
+        http_client::request_id set_chat_menu_button(const json::object& menu_button, bool_cb callback = {}) {
+            return set_chat_menu_button(std::nullopt, menu_button, std::move(callback));
         }
 
         // getFile: metadata and file_path of a file by its file_id (the path is used by download_file)
-        void get_file(const std::string_view file_id, file_cb callback) {
+        http_client::request_id get_file(const std::string_view file_id, file_cb callback) {
             json::object params;
             params.set("file_id", std::string(file_id));
-            async_call("getFile", std::move(params),
+            return async_call("getFile", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     deliver<file>(err, result, callback);
                 });
         }
 
         // sendPhoto/sendDocument by file_id or URL (no upload of bytes)
-        void send_photo(const std::int64_t chat_id, const std::string_view photo, std::string caption = {},            send_options options = {}, message_cb callback = {}) {
-            send_media("sendPhoto", json::value(chat_id), "photo", std::string(photo), std::move(caption), options,
+        http_client::request_id send_photo(const std::int64_t chat_id, const std::string_view photo, std::string caption = {},            send_options options = {}, message_cb callback = {}) {
+            return send_media("sendPhoto", json::value(chat_id), "photo", std::string(photo), std::move(caption), options,
                 std::move(callback));
         }
 
-        void send_photo(const std::string_view chat_id, const std::string_view photo, std::string caption = {},
+        http_client::request_id send_photo(const std::string_view chat_id, const std::string_view photo, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_media("sendPhoto", json::value(std::string(chat_id)), "photo", std::string(photo), std::move(caption),
+            return send_media("sendPhoto", json::value(std::string(chat_id)), "photo", std::string(photo), std::move(caption),
                 options, std::move(callback));
         }
 
-        void send_document(const std::int64_t chat_id, const std::string_view document, std::string caption = {},
+        http_client::request_id send_document(const std::int64_t chat_id, const std::string_view document, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_media("sendDocument", json::value(chat_id), "document", std::string(document), std::move(caption),
+            return send_media("sendDocument", json::value(chat_id), "document", std::string(document), std::move(caption),
                 options, std::move(callback));
         }
 
-        void send_document(const std::string_view chat_id, const std::string_view document, std::string caption = {},
+        http_client::request_id send_document(const std::string_view chat_id, const std::string_view document, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_media("sendDocument", json::value(std::string(chat_id)), "document", std::string(document),
+            return send_media("sendDocument", json::value(std::string(chat_id)), "document", std::string(document),
                 std::move(caption), options, std::move(callback));
         }
 
         // Uploads the bytes of a photo/document with multipart/form-data (the filename is sent as the filename)
-        void send_photo_upload(const std::int64_t chat_id, std::string filename, std::string data,
+        http_client::request_id send_photo_upload(const std::int64_t chat_id, std::string filename, std::string data,
             std::string caption = {}, send_options options = {}, message_cb callback = {}) {
-            send_upload("sendPhoto", json::value(chat_id), "photo", std::move(filename), std::move(data),
+            return send_upload("sendPhoto", json::value(chat_id), "photo", std::move(filename), std::move(data),
                 std::move(caption), options, std::move(callback));
         }
 
-        void send_photo_upload(const std::string_view chat_id, std::string filename, std::string data,
+        http_client::request_id send_photo_upload(const std::string_view chat_id, std::string filename, std::string data,
             std::string caption = {}, send_options options = {}, message_cb callback = {}) {
-            send_upload("sendPhoto", json::value(std::string(chat_id)), "photo", std::move(filename),
+            return send_upload("sendPhoto", json::value(std::string(chat_id)), "photo", std::move(filename),
                 std::move(data), std::move(caption), options, std::move(callback));
         }
 
-        void send_document_upload(const std::int64_t chat_id, std::string filename, std::string data,
+        http_client::request_id send_document_upload(const std::int64_t chat_id, std::string filename, std::string data,
             std::string caption = {}, send_options options = {}, message_cb callback = {}) {
-            send_upload("sendDocument", json::value(chat_id), "document", std::move(filename), std::move(data),
+            return send_upload("sendDocument", json::value(chat_id), "document", std::move(filename), std::move(data),
                 std::move(caption), options, std::move(callback));
         }
 
-        void send_document_upload(const std::string_view chat_id, std::string filename, std::string data,
+        http_client::request_id send_document_upload(const std::string_view chat_id, std::string filename, std::string data,
             std::string caption = {}, send_options options = {}, message_cb callback = {}) {
-            send_upload("sendDocument", json::value(std::string(chat_id)), "document", std::move(filename),
+            return send_upload("sendDocument", json::value(std::string(chat_id)), "document", std::move(filename),
                 std::move(data), std::move(caption), options, std::move(callback));
         }
 
         // ---------------------------------------------------------------- named arguments (args.hpp) and new methods
         // Designated-initializer overloads mirror the plain methods; unknown extra fields pass through in args.extra
-        void send_message(const send_message_args& args, message_cb callback = {}) {
+        http_client::request_id send_message(const send_message_args& args, message_cb callback = {}) {
             send_options options;
             options.parse_mode = args.parse_mode.empty() ? std::optional<std::string> {} : std::optional<std::string> {args.parse_mode};
             options.disable_notification = args.disable_notification ? std::optional<bool> {true} : std::nullopt;
@@ -454,59 +563,59 @@ namespace ashprenger::telegram {
             options.message_thread_id = args.message_thread_id;
             options.reply_markup = args.reply_markup;
             options.extra = args.extra;
-            send_message_impl(chat_ref_value(args.chat_id), args.text, options, std::move(callback));
+            return send_message_impl(chat_ref_value(args.chat_id), args.text, options, std::move(callback));
         }
 
-        void edit_message_text(const edit_message_text_args& args, result_cb callback = {}) {
+        http_client::request_id edit_message_text(const edit_message_text_args& args, result_cb callback = {}) {
             send_options options;
             options.parse_mode = args.parse_mode.empty() ? std::optional<std::string> {} : std::optional<std::string> {args.parse_mode};
             options.reply_markup = args.reply_markup;
             options.disable_web_page_preview = args.disable_web_page_preview ? std::optional<bool> {true} : std::nullopt;
             options.extra = args.extra;
-            edit_message_text_impl(chat_ref_value(args.chat_id), args.message_id, args.text, options, std::move(callback));
+            return edit_message_text_impl(chat_ref_value(args.chat_id), args.message_id, args.text, options, std::move(callback));
         }
 
-        void delete_message(const std::string_view chat_id, const std::int64_t message_id, bool_cb callback = {}) {
-            delete_message_impl(json::value(std::string(chat_id)), message_id, std::move(callback));
+        http_client::request_id delete_message(const std::string_view chat_id, const std::int64_t message_id, bool_cb callback = {}) {
+            return delete_message_impl(json::value(std::string(chat_id)), message_id, std::move(callback));
         }
 
-        void delete_message(const delete_message_args& args, bool_cb callback = {}) {
-            delete_message_impl(chat_ref_value(args.chat_id), args.message_id, std::move(callback));
+        http_client::request_id delete_message(const delete_message_args& args, bool_cb callback = {}) {
+            return delete_message_impl(chat_ref_value(args.chat_id), args.message_id, std::move(callback));
         }
 
-        void send_chat_action(const std::string_view chat_id, const std::string_view action, bool_cb callback = {}) {
-            send_chat_action_impl(json::value(std::string(chat_id)), std::string(action), std::move(callback));
+        http_client::request_id send_chat_action(const std::string_view chat_id, const std::string_view action, bool_cb callback = {}) {
+            return send_chat_action_impl(json::value(std::string(chat_id)), std::string(action), std::move(callback));
         }
 
-        void send_chat_action(const send_chat_action_args& args, bool_cb callback = {}) {
-            send_chat_action_impl(chat_ref_value(args.chat_id), args.action, std::move(callback));
+        http_client::request_id send_chat_action(const send_chat_action_args& args, bool_cb callback = {}) {
+            return send_chat_action_impl(chat_ref_value(args.chat_id), args.action, std::move(callback));
         }
 
-        void answer_callback_query(const answer_callback_query_args& args, bool_cb callback = {}) {
-            answer_callback_query(args.callback_query_id, args.text, args.show_alert, args.url, args.cache_time,
+        http_client::request_id answer_callback_query(const answer_callback_query_args& args, bool_cb callback = {}) {
+            return answer_callback_query(args.callback_query_id, args.text, args.show_alert, args.url, args.cache_time,
                 std::move(callback));
         }
 
-        void answer_inline_query(const answer_inline_query_args& args, result_cb callback = {}) {
-            answer_inline_query(args.inline_query_id, args.results, args.cache_time, args.is_personal,
+        http_client::request_id answer_inline_query(const answer_inline_query_args& args, result_cb callback = {}) {
+            return answer_inline_query(args.inline_query_id, args.results, args.cache_time, args.is_personal,
                 args.next_offset, std::move(callback));
         }
 
-        void set_webhook(const set_webhook_args& args, bool_cb callback = {}) {
+        http_client::request_id set_webhook(const set_webhook_args& args, bool_cb callback = {}) {
             json::object params;
             params.set("url", args.url);
             if (!args.secret_token.empty()) params.set("secret_token", args.secret_token);
             if (!args.allowed_updates.empty()) params.set("allowed_updates", args.allowed_updates);
             if (args.drop_pending_updates) params.set("drop_pending_updates", true);
             for (const auto& [key, value] : args.extra) params.insert_or_assign(key, value);
-            async_call("setWebhook", std::move(params), bool_callback(std::move(callback)));
+            return async_call("setWebhook", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void set_chat_menu_button(const set_chat_menu_button_args& args, bool_cb callback = {}) {
-            set_chat_menu_button(args.chat_id, args.menu_button, std::move(callback));
+        http_client::request_id set_chat_menu_button(const set_chat_menu_button_args& args, bool_cb callback = {}) {
+            return set_chat_menu_button(args.chat_id, args.menu_button, std::move(callback));
         }
 
-        void copy_message(const copy_message_args& args, message_id_cb callback = {}) {
+        http_client::request_id copy_message(const copy_message_args& args, message_id_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_ref_value(args.chat_id))
                 .set("from_chat_id", chat_ref_value(args.from_chat_id)).set("message_id", args.message_id);
@@ -517,7 +626,7 @@ namespace ashprenger::telegram {
             if (args.disable_notification) params.set("disable_notification", true);
             if (args.protect_content) params.set("protect_content", true);
             for (const auto& [key, value] : args.extra) params.insert_or_assign(key, value);
-            async_call("copyMessage", std::move(params),
+            return async_call("copyMessage", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (!callback) return;
                     if (err) {
@@ -529,7 +638,7 @@ namespace ashprenger::telegram {
         }
 
         // sendMediaGroup: several photos/videos/documents as one album (media items refer to file_id/URL)
-        void send_media_group(const send_media_group_args& args, messages_cb callback = {}) {
+        http_client::request_id send_media_group(const send_media_group_args& args, messages_cb callback = {}) {
             json::array media;
             for (const auto& item : args.media) media.push_back(item.to_json());
             json::object params;
@@ -539,7 +648,7 @@ namespace ashprenger::telegram {
             if (args.disable_notification) params.set("disable_notification", true);
             if (args.protect_content) params.set("protect_content", true);
             for (const auto& [key, value] : args.extra) params.insert_or_assign(key, value);
-            async_call("sendMediaGroup", std::move(params),
+            return async_call("sendMediaGroup", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (!callback) return;
                     if (err) {
@@ -559,36 +668,36 @@ namespace ashprenger::telegram {
         }
 
         // setMyCommands/getMyCommands: the command menu shown in Telegram (optionally per language/scope)
-        void set_my_commands(const std::vector<bot_command>& commands, std::string language_code = {},            std::optional<json::object> scope = {}, bool_cb callback = {}) {
+        http_client::request_id set_my_commands(const std::vector<bot_command>& commands, std::string language_code = {},            std::optional<json::object> scope = {}, bool_cb callback = {}) {
             json::array list;
             for (const auto& command : commands) list.push_back(command.to_json());
             json::object params;
             params.set("commands", std::move(list));
             if (!language_code.empty()) params.set("language_code", std::move(language_code));
             if (scope) params.set("scope", std::move(*scope));
-            async_call("setMyCommands", std::move(params), bool_callback(std::move(callback)));
+            return async_call("setMyCommands", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void set_my_commands(const set_my_commands_args& args, bool_cb callback = {}) {
-            set_my_commands(args.commands, args.language_code, args.scope, std::move(callback));
+        http_client::request_id set_my_commands(const set_my_commands_args& args, bool_cb callback = {}) {
+            return set_my_commands(args.commands, args.language_code, args.scope, std::move(callback));
         }
 
-        void set_my_commands(
+        http_client::request_id set_my_commands(
             const std::initializer_list<std::pair<std::string_view, std::string_view>> commands,
             const std::string& language_code = {}, bool_cb callback = {}) {
             std::vector<bot_command> list;
             list.reserve(commands.size());
             for (const auto& [command, description] : commands)
                 list.push_back(bot_command {std::string(command), std::string(description)});
-            set_my_commands(list, language_code, std::nullopt, std::move(callback));
+            return set_my_commands(list, language_code, std::nullopt, std::move(callback));
         }
 
-        void get_my_commands(commands_cb callback, std::string language_code = {},
+        http_client::request_id get_my_commands(commands_cb callback, std::string language_code = {},
             std::optional<json::object> scope = {}) {
             json::object params;
             if (!language_code.empty()) params.set("language_code", std::move(language_code));
             if (scope) params.set("scope", std::move(*scope));
-            async_call("getMyCommands", std::move(params),
+            return async_call("getMyCommands", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     if (!callback) return;
                     if (err) {
@@ -608,115 +717,120 @@ namespace ashprenger::telegram {
         }
 
         // getChat: current information about a chat; getChatMember: status of one user in the chat
-        void get_chat(const chat_ref& ref, chat_cb callback) {
+        http_client::request_id get_chat(const chat_ref& ref, chat_cb callback) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref));
-            async_call("getChat", std::move(params),
+            return async_call("getChat", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     deliver<chat>(err, result, callback);
                 });
         }
 
-        void get_chat(const get_chat_args& args, chat_cb callback) { get_chat(args.chat_id, std::move(callback)); }
+        http_client::request_id get_chat(const get_chat_args& args, chat_cb callback) {
+            return get_chat(args.chat_id, std::move(callback));
+        }
 
-        void get_chat_member(const chat_ref& ref, const std::int64_t user_id, chat_member_cb callback) {
+        http_client::request_id get_chat_member(const chat_ref& ref, const std::int64_t user_id,
+            chat_member_cb callback) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref)).set("user_id", user_id);
-            async_call("getChatMember", std::move(params),
+            return async_call("getChatMember", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     deliver<chat_member>(err, result, callback);
                 });
         }
 
-        void get_chat_member(const get_chat_member_args& args, chat_member_cb callback) {
-            get_chat_member(args.chat_id, args.user_id, std::move(callback));
+        http_client::request_id get_chat_member(const get_chat_member_args& args, chat_member_cb callback) {
+            return get_chat_member(args.chat_id, args.user_id, std::move(callback));
         }
 
         // banChatMember/unbanChatMember/pinChatMessage/unpinChatMessage: chat moderation
-        void ban_chat_member(const chat_ref& ref, const std::int64_t user_id,            const std::optional<std::int64_t> until_date = {}, const bool revoke_messages = false,
+        http_client::request_id ban_chat_member(const chat_ref& ref, const std::int64_t user_id,
+            const std::optional<std::int64_t> until_date = {}, const bool revoke_messages = false,
             bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref)).set("user_id", user_id);
             if (until_date) params.set("until_date", *until_date);
             if (revoke_messages) params.set("revoke_messages", true);
-            async_call("banChatMember", std::move(params), bool_callback(std::move(callback)));
+            return async_call("banChatMember", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void ban_chat_member(const ban_chat_member_args& args, bool_cb callback = {}) {
-            ban_chat_member(args.chat_id, args.user_id, args.until_date, args.revoke_messages, std::move(callback));
+        http_client::request_id ban_chat_member(const ban_chat_member_args& args, bool_cb callback = {}) {
+            return ban_chat_member(args.chat_id, args.user_id, args.until_date, args.revoke_messages,
+                std::move(callback));
         }
 
-        void unban_chat_member(const chat_ref& ref, const std::int64_t user_id,
+        http_client::request_id unban_chat_member(const chat_ref& ref, const std::int64_t user_id,
             const bool only_if_banned = false, bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref)).set("user_id", user_id);
             if (only_if_banned) params.set("only_if_banned", true);
-            async_call("unbanChatMember", std::move(params), bool_callback(std::move(callback)));
+            return async_call("unbanChatMember", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void pin_chat_message(const chat_ref& ref, const std::int64_t message_id,
+        http_client::request_id pin_chat_message(const chat_ref& ref, const std::int64_t message_id,
             const bool disable_notification = false, bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref)).set("message_id", message_id);
             if (disable_notification) params.set("disable_notification", true);
-            async_call("pinChatMessage", std::move(params), bool_callback(std::move(callback)));
+            return async_call("pinChatMessage", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void pin_chat_message(const pin_chat_message_args& args, bool_cb callback = {}) {
-            pin_chat_message(args.chat_id, args.message_id, args.disable_notification, std::move(callback));
+        http_client::request_id pin_chat_message(const pin_chat_message_args& args, bool_cb callback = {}) {
+            return pin_chat_message(args.chat_id, args.message_id, args.disable_notification, std::move(callback));
         }
 
-        void unpin_chat_message(const chat_ref& ref, const std::optional<std::int64_t> message_id = {},
+        http_client::request_id unpin_chat_message(const chat_ref& ref, const std::optional<std::int64_t> message_id = {},
             bool_cb callback = {}) {
             json::object params;
             params.set("chat_id", chat_ref_value(ref));
             if (message_id) params.set("message_id", *message_id);
-            async_call("unpinChatMessage", std::move(params), bool_callback(std::move(callback)));
+            return async_call("unpinChatMessage", std::move(params), bool_callback(std::move(callback)));
         }
 
         // File uploads from file_source (local files are read in a background worker, not on the io_context thread);
         // there are caption/options overloads and short forms with the callback as the third argument
-        void send_photo(const std::int64_t chat_id, file_source source, std::string caption = {},
+        http_client::request_id send_photo(const std::int64_t chat_id, file_source source, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_upload_source("sendPhoto", json::value(chat_id), "photo", std::move(source), std::move(caption),
+            return send_upload_source("sendPhoto", json::value(chat_id), "photo", std::move(source), std::move(caption),
                 std::move(options), std::move(callback));
         }
 
-        void send_photo(const std::string_view chat_id, file_source source, std::string caption = {},
+        http_client::request_id send_photo(const std::string_view chat_id, file_source source, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_upload_source("sendPhoto", json::value(std::string(chat_id)), "photo", std::move(source),
+            return send_upload_source("sendPhoto", json::value(std::string(chat_id)), "photo", std::move(source),
                 std::move(caption), std::move(options), std::move(callback));
         }
 
-        void send_document(const std::int64_t chat_id, file_source source, std::string caption = {},
+        http_client::request_id send_document(const std::int64_t chat_id, file_source source, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_upload_source("sendDocument", json::value(chat_id), "document", std::move(source),
+            return send_upload_source("sendDocument", json::value(chat_id), "document", std::move(source),
                 std::move(caption), std::move(options), std::move(callback));
         }
 
-        void send_document(const std::string_view chat_id, file_source source, std::string caption = {},
+        http_client::request_id send_document(const std::string_view chat_id, file_source source, std::string caption = {},
             send_options options = {}, message_cb callback = {}) {
-            send_upload_source("sendDocument", json::value(std::string(chat_id)), "document", std::move(source),
+            return send_upload_source("sendDocument", json::value(std::string(chat_id)), "document", std::move(source),
                 std::move(caption), std::move(options), std::move(callback));
         }
 
-        void send_photo(const std::int64_t chat_id, file_source source, message_cb callback) {
-            send_photo(chat_id, std::move(source), {}, {}, std::move(callback));
+        http_client::request_id send_photo(const std::int64_t chat_id, file_source source, message_cb callback) {
+            return send_photo(chat_id, std::move(source), {}, {}, std::move(callback));
         }
 
-        void send_photo(const std::string_view chat_id, file_source source, message_cb callback) {
-            send_photo(chat_id, std::move(source), {}, {}, std::move(callback));
+        http_client::request_id send_photo(const std::string_view chat_id, file_source source, message_cb callback) {
+            return send_photo(chat_id, std::move(source), {}, {}, std::move(callback));
         }
 
-        void send_document(const std::int64_t chat_id, file_source source, message_cb callback) {
-            send_document(chat_id, std::move(source), {}, {}, std::move(callback));
+        http_client::request_id send_document(const std::int64_t chat_id, file_source source, message_cb callback) {
+            return send_document(chat_id, std::move(source), {}, {}, std::move(callback));
         }
 
-        void send_document(const std::string_view chat_id, file_source source, message_cb callback) {
-            send_document(chat_id, std::move(source), {}, {}, std::move(callback));
+        http_client::request_id send_document(const std::string_view chat_id, file_source source, message_cb callback) {
+            return send_document(chat_id, std::move(source), {}, {}, std::move(callback));
         }
 
-        void send_photo(const send_photo_args& args, message_cb callback = {}) {
+        http_client::request_id send_photo(const send_photo_args& args, message_cb callback = {}) {
             send_options options;
             options.parse_mode = args.parse_mode.empty() ? std::optional<std::string> {} : std::optional<std::string> {args.parse_mode};
             options.disable_notification = args.disable_notification ? std::optional<bool> {true} : std::nullopt;
@@ -726,15 +840,15 @@ namespace ashprenger::telegram {
             options.reply_markup = args.reply_markup;
             options.extra = args.extra;
             if (std::holds_alternative<std::string>(args.media)) {
-                send_media("sendPhoto", chat_ref_value(args.chat_id), "photo", std::get<std::string>(args.media),
+                return send_media("sendPhoto", chat_ref_value(args.chat_id), "photo", std::get<std::string>(args.media),
                     args.caption, options, std::move(callback));
             } else {
-                send_upload_source("sendPhoto", chat_ref_value(args.chat_id), "photo",
+                return send_upload_source("sendPhoto", chat_ref_value(args.chat_id), "photo",
                     std::get<file_source>(args.media), args.caption, std::move(options), std::move(callback));
             }
         }
 
-        void send_document(const send_document_args& args, message_cb callback = {}) {
+        http_client::request_id send_document(const send_document_args& args, message_cb callback = {}) {
             send_options options;
             options.parse_mode = args.parse_mode.empty() ? std::optional<std::string> {} : std::optional<std::string> {args.parse_mode};
             options.disable_notification = args.disable_notification ? std::optional<bool> {true} : std::nullopt;
@@ -744,17 +858,17 @@ namespace ashprenger::telegram {
             options.reply_markup = args.reply_markup;
             options.extra = args.extra;
             if (std::holds_alternative<std::string>(args.media)) {
-                send_media("sendDocument", chat_ref_value(args.chat_id), "document",
+                return send_media("sendDocument", chat_ref_value(args.chat_id), "document",
                     std::get<std::string>(args.media), args.caption, options, std::move(callback));
             } else {
-                send_upload_source("sendDocument", chat_ref_value(args.chat_id), "document",
+                return send_upload_source("sendDocument", chat_ref_value(args.chat_id), "document",
                     std::get<file_source>(args.media), args.caption, std::move(options), std::move(callback));
             }
         }
 
         // Sends a media group with local files (multipart attach://file0, attach://file1, ...) and/or file_id/URLs;
         // files from disk are read in the background worker, memory files are sent at once
-        void send_media_group_upload(const chat_ref& chat_id, std::vector<upload_media> media,
+        http_client::request_id send_media_group_upload(const chat_ref& chat_id, std::vector<upload_media> media,
             const std::optional<std::int64_t> reply_to_message_id = {}, const bool disable_notification = false,
             messages_cb callback = {}) {
             auto self = shared_from_this();
@@ -769,7 +883,7 @@ namespace ashprenger::telegram {
                 try {
                     auto [params, files] = build_media_group_upload(*media_ptr, chat_json, reply_to_message_id,
                         disable_notification);
-                    async_call_multipart("sendMediaGroup", params, files,
+                    return async_call_multipart("sendMediaGroup", params, files,
                         [callback = std::move(callback)](const error& err, const json::value& result) {
                             deliver_messages(err, result, callback);
                         });
@@ -778,13 +892,15 @@ namespace ashprenger::telegram {
                     err.code = make_error_code(errc::file_error);
                     err.description = exception.what();
                     asio::post(client_->get_executor(), [callback = std::move(callback), err]() mutable {
-                        if (callback) callback(err, {});
+                        detail::invoke_safely([&] { if (callback) callback(err, {}); });
                     });
+                    return 0;
                 }
-                return;
             }
+            auto reservation = client_->reserve_request_id();
+            const http_client::request_id request_id = reservation.take();
             asio::post(file_pool(), [self, media_ptr, chat_json, reply_to_message_id, disable_notification,
-                            callback = std::move(callback)]() mutable {
+                            callback = std::move(callback), request_id]() mutable {
                 json::object params;
                 std::vector<file_upload> files;
                 error err;
@@ -800,85 +916,140 @@ namespace ashprenger::telegram {
                     err.description = exception.what();
                 }
                 asio::post(self->client_->get_executor(),
-                    [self, params = std::move(params), files = std::move(files), failed, err,
+                    [self, params = std::move(params), files = std::move(files), failed, err, request_id,
                         callback = std::move(callback)]() mutable {
                         if (failed) {
-                            if (callback) callback(err, {});
+                            self->client_->discard_request_id(request_id);
+                            detail::invoke_safely([&] { if (callback) callback(err, {}); });
                             return;
                         }
-                        self->async_call_multipart("sendMediaGroup", params, files,
+                        self->async_call_multipart_with_id(request_id, "sendMediaGroup", params, files,
                             [callback = std::move(callback)](const error& call_err, const json::value& result) mutable {
                                 deliver_messages(call_err, result, callback);
                             });
                     });
             });
+            return request_id;
         }
 
         // Downloads a file by its file_path (from get_file): GET /file/bot<token>/<file_path>
-        void download_file(const std::string_view file_path, string_cb callback) {
-            if (token_.empty()) {
-                auto self = shared_from_this();
-                asio::post(client_->get_executor(), [self, callback = std::move(callback)]() mutable {
-                    if (callback) callback(error::from_code(make_error_code(errc::empty_token)), {});
-                });
-                return;
+        http_client::request_id download_file(const std::string_view file_path, string_cb callback) {
+            return download_file_with_id(0, file_path, std::move(callback));
+        }
+
+        // Downloads a file and writes it to destination; a write error is reported as errc::file_error. The write
+        // runs on the file worker and can be cancelled through cancel_request() (a partial file is removed).
+        http_client::request_id download_file_to_path(const std::string_view file_path, std::filesystem::path destination,
+            bool_cb callback = {}) {
+            auto self = shared_from_this();
+            auto reservation = client_->reserve_request_id();
+            const http_client::request_id request_id = reservation.take();
+            auto canceled = std::make_shared<std::atomic<bool>>(false);
+            {
+                std::lock_guard lock(cancel_mutex_);
+                cancel_flags_[request_id] = canceled;
             }
-            http_client_request request;
-            request.method = "GET";
-            request.path = "/file/bot" + token_ + "/" + std::string(file_path);
-            request.timeout = options_.request_timeout;
-            client_->async_request(std::move(request),
-                [callback = std::move(callback)](const error_code& ec, const http_client_response& response) mutable {
-                    if (!callback) return;
-                    if (ec) {
-                        callback(error::from_code(ec), {});
+            const auto started = download_file_with_id(request_id, file_path,
+                [self, request_id, canceled, destination = std::move(destination), callback = std::move(callback)](
+                    const error& err, const std::string& data) mutable {
+                    if (err) {
+                        self->unregister_cancel_flag(request_id);
+                        detail::invoke_safely([&] { if (callback) callback(err, false); });
                         return;
                     }
-                    if (response.status < 200 || response.status >= 300) {
-                        error err;
-                        err.code = make_error_code(errc::http_error);
-                        err.api_code = response.status;
-                        err.description = "HTTP " + std::to_string(response.status);
-                        callback(err, {});
-                        return;
-                    }
-                    callback({}, response.body);
+                    auto contents = std::make_shared<std::string>(data);
+                    asio::post(file_pool(), [self, request_id, canceled, destination, contents,
+                                                 callback = std::move(callback)]() mutable {
+                        const auto finish = [&](const error& result, const bool ok) {
+                            self->unregister_cancel_flag(request_id);
+                            asio::post(self->client_->get_executor(), [callback = std::move(callback), result, ok]() mutable {
+                                detail::invoke_safely([&] { if (callback) callback(result, ok); });
+                            });
+                        };
+                        if (canceled->load()) {
+                            error aborted;
+                            aborted.code = asio::error::operation_aborted;
+                            aborted.description = "download_file_to_path cancelled";
+                            finish(aborted, false);
+                            return;
+                        }
+                        // Write to a temporary file in the destination directory and atomically rename on success,
+                        // so a failed/cancelled download never leaves a truncated destination file.
+                        std::filesystem::path temp_path = destination;
+                        temp_path += ".part." + std::to_string(request_id);
+                        std::ofstream output(temp_path, std::ios::binary);
+                        if (!output) {
+                            error file_err;
+                            file_err.code = make_error_code(errc::file_error);
+                            file_err.description = "Cannot write the file: " + destination.string();
+                            finish(file_err, false);
+                            return;
+                        }
+                        bool was_canceled = false;
+                        bool write_failed = false;
+                        constexpr std::size_t chunk_size = 64 * 1024;
+                        for (std::size_t offset = 0; offset < contents->size();) {
+                            if (canceled->load()) {
+                                was_canceled = true;
+                                break;
+                            }
+                            const std::size_t count = std::min(chunk_size, contents->size() - offset);
+                            output.write(contents->data() + offset, static_cast<std::streamsize>(count));
+                            if (!output) {
+                                write_failed = true;
+                                break;
+                            }
+                            offset += count;
+                        }
+                        if (!was_canceled && !write_failed) {
+                            output.flush();
+                            output.close();
+                            if (!output) write_failed = true;
+                        } else {
+                            output.close();
+                        }
+                        if (canceled->load()) was_canceled = true;
+                        if (was_canceled) {
+                            std::error_code ignored;
+                            std::filesystem::remove(temp_path, ignored);
+                            error aborted;
+                            aborted.code = asio::error::operation_aborted;
+                            aborted.description = "download_file_to_path cancelled";
+                            finish(aborted, false);
+                            return;
+                        }
+                        if (write_failed) {
+                            std::error_code ignored;
+                            std::filesystem::remove(temp_path, ignored);
+                            error file_err;
+                            file_err.code = make_error_code(errc::file_error);
+                            file_err.description = "Cannot write the file: " + destination.string();
+                            finish(file_err, false);
+                            return;
+                        }
+                        std::error_code rename_ec;
+                        std::filesystem::rename(temp_path, destination, rename_ec);
+                        if (rename_ec) {
+                            std::error_code ignored;
+                            std::filesystem::remove(temp_path, ignored);
+                            error file_err;
+                            file_err.code = make_error_code(errc::file_error);
+                            file_err.description = "Cannot write the file: " + destination.string() +
+                                ": " + rename_ec.message();
+                            finish(file_err, false);
+                            return;
+                        }
+                        finish({}, true);
+                    });
                 });
+            if (started == 0) unregister_cancel_flag(request_id);
+            return started;
         }
 
-        // Downloads a file and writes it to destination; a write error is reported as errc::file_error
-        void download_file_to_path(const std::string_view file_path, std::filesystem::path destination,            bool_cb callback = {}) {
-            download_file(file_path, [destination = std::move(destination), callback = std::move(callback)](
-                                         const error& err, const std::string& data) {
-                if (err) {
-                    if (callback) callback(err, false);
-                    return;
-                }
-                std::ofstream output(destination, std::ios::binary);
-                if (!output) {
-                    error file_err;
-                    file_err.code = make_error_code(errc::file_error);
-                    file_err.description = "Cannot write the file: " + destination.string();
-                    if (callback) callback(file_err, false);
-                    return;
-                }
-                output.write(data.data(), static_cast<std::streamsize>(data.size()));
-                output.flush();
-                output.close();
-                if (!output) {
-                    error file_err;
-                    file_err.code = make_error_code(errc::file_error);
-                    file_err.description = "Cannot write the file: " + destination.string();
-                    if (callback) callback(file_err, false);
-                    return;
-                }
-                if (callback) callback({}, true);
-            });
-        }
-
-        // getFile + download_file in one call; the bytes are passed to the callback
-        void download_file_by_id(const std::string_view file_id, string_cb callback) {
-            get_file(file_id, [this, self = shared_from_this(), callback = std::move(callback)](
+        // getFile + download_file in one call; the bytes are passed to the callback. Returns the getFile request id
+        // (its cancellation stops the metadata request; the follow-up download allocates its own request).
+        http_client::request_id download_file_by_id(const std::string_view file_id, string_cb callback) {
+            return get_file(file_id, [this, self = shared_from_this(), callback = std::move(callback)](
                                   const error& err, const file& info) {
                 if (err || !info.file_path) {
                     error result = err;
@@ -951,44 +1122,45 @@ namespace ashprenger::telegram {
         }
 
         // The single background worker that reads local files for uploads
-        static asio::thread_pool& file_pool() {            static asio::thread_pool pool(1);
-            return pool;
-        }
+        static asio::thread_pool& file_pool() { return api_detail_file_pool(); }
 
         static void post_bool_error(const std::shared_ptr<api>& self, bool_cb callback, const error_code& ec) {
             asio::post(self->client_->get_executor(), [callback = std::move(callback), ec]() mutable {
-                if (callback) callback(error::from_code(ec), false);
+                detail::invoke_safely([&] { if (callback) callback(error::from_code(ec), false); });
             });
         }
 
-        void delete_message_impl(json::value chat_id, std::int64_t message_id, bool_cb callback) {
+        http_client::request_id delete_message_impl(json::value chat_id, std::int64_t message_id, bool_cb callback) {
             json::object params;
             params.set("chat_id", std::move(chat_id)).set("message_id", message_id);
-            async_call("deleteMessage", std::move(params), bool_callback(std::move(callback)));
+            return async_call("deleteMessage", std::move(params), bool_callback(std::move(callback)));
         }
 
-        void send_chat_action_impl(json::value chat_id, std::string action, bool_cb callback) {
+        http_client::request_id send_chat_action_impl(json::value chat_id, std::string action, bool_cb callback) {
             json::object params;
             params.set("chat_id", std::move(chat_id)).set("action", std::move(action));
-            async_call("sendChatAction", std::move(params), bool_callback(std::move(callback)));
+            return async_call("sendChatAction", std::move(params), bool_callback(std::move(callback)));
         }
 
         // Reads a file_source (in file_pool() for local files) and sends it as multipart/form-data
-        void send_upload_source(const std::string_view method, json::value chat_id, const std::string_view media_field,            file_source source, std::string caption, send_options options, message_cb callback) {
+        http_client::request_id send_upload_source(const std::string_view method, json::value chat_id,
+            const std::string_view media_field, file_source source, std::string caption, send_options options,
+            message_cb callback) {
             if (!source.path) {
-                send_upload_data(method, std::move(chat_id), media_field, std::move(source.filename),
+                return send_upload_data(method, std::move(chat_id), media_field, std::move(source.filename),
                     std::move(source.content_type), std::move(source.data), std::move(caption), options,
                     std::move(callback));
-                return;
             }
             auto self = shared_from_this();
+            auto reservation = client_->reserve_request_id();
             auto source_ptr = std::make_shared<file_source>(std::move(source));
             auto options_ptr = std::make_shared<send_options>(std::move(options));
             auto callback_ptr = std::make_shared<message_cb>(std::move(callback));
             std::string method_copy(method);
             std::string field_copy(media_field);
+            const http_client::request_id request_id = reservation.take();
             asio::post(file_pool(), [self, source_ptr, options_ptr, callback_ptr, method_copy, field_copy,
-                             chat_id = std::move(chat_id), caption = std::move(caption)]() mutable {
+                             chat_id = std::move(chat_id), caption = std::move(caption), request_id]() mutable {
                 std::string data;
                 error err;
                 bool failed = false;
@@ -1003,21 +1175,86 @@ namespace ashprenger::telegram {
                 const auto content_type = source_ptr->content_type;
                 asio::post(self->client_->get_executor(),
                     [self, options_ptr, callback_ptr, method_copy, field_copy, chat_id = std::move(chat_id),
-                        caption = std::move(caption), filename, content_type, data = std::move(data), failed, err]() mutable {
+                        caption = std::move(caption), filename, content_type, data = std::move(data), failed, err,
+                        request_id]() mutable {
                         if (failed) {
-                            if (callback_ptr && *callback_ptr) (*callback_ptr)(err, message {});
+                            self->client_->discard_request_id(request_id);
+                            detail::invoke_safely([&] {
+                                if (callback_ptr && *callback_ptr) (*callback_ptr)(err, message {});
+                            });
                             return;
                         }
                         self->send_upload_data(method_copy, std::move(chat_id), field_copy, filename, content_type,
                             std::move(data), std::move(caption), *options_ptr,
-                            callback_ptr ? std::move(*callback_ptr) : message_cb {});
+                            callback_ptr ? std::move(*callback_ptr) : message_cb {}, request_id);
                     });
             });
+            return request_id;
+        }
+
+        // Assembles and sends multipart/form-data on the file worker using a pre-allocated request id
+        http_client::request_id async_call_multipart_with_id(const http_client::request_id request_id,
+            const std::string_view method, const json::object& params, const std::vector<file_upload>& files,
+            result_cb callback) {
+            auto self = shared_from_this();
+            auto params_ptr = std::make_shared<json::object>(params);
+            auto files_ptr = std::make_shared<std::vector<file_upload>>(files);
+            auto callback_ptr = std::make_shared<result_cb>(std::move(callback));
+            std::string method_copy(method);
+            return async_call_multipart_prepared(self, request_id, std::move(method_copy), std::move(params_ptr),
+                std::move(files_ptr), std::move(callback_ptr));
+        }
+
+        http_client::request_id async_call_multipart_prepared(
+            const std::shared_ptr<api>& self, const http_client::request_id request_id, std::string method_copy,
+            std::shared_ptr<json::object> params_ptr, std::shared_ptr<std::vector<file_upload>> files_ptr,
+            std::shared_ptr<result_cb> callback_ptr) {
+            asio::post(file_pool(), [self, method_copy = std::move(method_copy), params_ptr, files_ptr,
+                            callback_ptr, request_id]() mutable {
+                std::string content_type;
+                std::string body;
+                try {
+                    const std::string boundary = "----ashprenger" + detail::hex_encode(detail::random_bytes(16));
+                    auto append_field = [&body, &boundary](const std::string_view name, const std::string_view value) {
+                        body.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"")
+                            .append(detail::multipart_parameter(name)).append("\"\r\n\r\n").append(value).append("\r\n");
+                    };
+                    for (const auto& [name, value] : *params_ptr) {
+                        if (value.is_null()) continue;
+                        if (value.is_string()) append_field(name, value.as_string());
+                        else append_field(name, value.dump());
+                    }
+                    for (const auto& upload : *files_ptr) {
+                        body.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"")
+                            .append(detail::multipart_parameter(upload.field_name)).append("\"; filename=\"")
+                            .append(detail::multipart_parameter(upload.filename)).append("\"\r\nContent-Type: ")
+                            .append(detail::single_line_header_value(upload.content_type)).append("\r\n\r\n")
+                            .append(upload.data).append("\r\n");
+                    }
+                    body.append("--").append(boundary).append("--\r\n");
+                    content_type = "multipart/form-data; boundary=" + boundary;
+                } catch (const std::exception& exception) {
+                    error err;
+                    err.code = make_error_code(errc::invalid_request);
+                    err.description = std::string("Multipart request failed: ") + exception.what();
+                    self->client_->discard_request_id(request_id);
+                    asio::post(self->client_->get_executor(), [callback_ptr, err]() mutable {
+                        detail::invoke_safely([&] { if (*callback_ptr) (*callback_ptr)(err, {}); });
+                    });
+                    return;
+                }
+                result_cb finish = callback_ptr ? std::move(*callback_ptr) : result_cb {};
+                self->call_raw(method_copy, std::move(content_type), std::move(body),
+                    std::chrono::milliseconds::zero(), std::move(finish), request_id);
+            });
+            return request_id;
         }
 
         // Builds the multipart request with one file part and delivers the resulting message
-        void send_upload_data(const std::string_view method, json::value chat_id, const std::string_view media_field,            std::string filename, std::string content_type, std::string data, std::string caption,
-            const send_options& options, message_cb callback) {
+        http_client::request_id send_upload_data(const std::string_view method, json::value chat_id,
+            const std::string_view media_field, std::string filename, std::string content_type, std::string data,
+            std::string caption, const send_options& options, message_cb callback,
+            const http_client::request_id reserved_id = 0) {
             json::object params;
             params.set("chat_id", std::move(chat_id));
             if (!caption.empty()) params.set("caption", std::move(caption));
@@ -1029,10 +1266,12 @@ namespace ashprenger::telegram {
             upload.content_type = std::move(content_type);
             upload.data = std::move(data);
             files.push_back(std::move(upload));
-            async_call_multipart(method, params, files,
-                [callback = std::move(callback)](const error& err, const json::value& result) {
-                    deliver<message>(err, result, callback);
-                });
+            result_cb finish = [callback = std::move(callback)](const error& err, const json::value& result) {
+                deliver<message>(err, result, callback);
+            };
+            if (reserved_id != 0)
+                return async_call_multipart_with_id(reserved_id, method, params, files, std::move(finish));
+            return async_call_multipart(method, params, files, std::move(finish));
         }
 
         // Parses an array of message objects (sendMediaGroup result)
@@ -1089,20 +1328,80 @@ namespace ashprenger::telegram {
             return {std::move(params), std::move(files)};
         }
 
-        // Sends a JSON POST /bot<token>/<method>
-        void call_json(const std::string_view method, std::string body, const std::chrono::milliseconds timeout,            result_cb callback) {
-            call_raw(method, "application/json", std::move(body), timeout, std::move(callback));
+        http_client::request_id download_file_with_id(const http_client::request_id reserved_id,
+            const std::string_view file_path, string_cb callback) {
+            if (token_.empty()) {
+                if (reserved_id != 0) client_->discard_request_id(reserved_id);
+                auto self = shared_from_this();
+                asio::post(client_->get_executor(), [self, callback = std::move(callback)]() mutable {
+                    detail::invoke_safely([&] {
+                        if (callback) callback(error::from_code(make_error_code(errc::empty_token)), {});
+                    });
+                });
+                return 0;
+            }
+            const auto encoded_path = detail::encode_download_path(file_path);
+            if (!encoded_path) {
+                if (reserved_id != 0) client_->discard_request_id(reserved_id);
+                auto self = shared_from_this();
+                asio::post(client_->get_executor(), [self, callback = std::move(callback)]() mutable {
+                    detail::invoke_safely([&] {
+                        if (callback) callback(error::from_code(make_error_code(errc::invalid_request)), {});
+                    });
+                });
+                return 0;
+            }
+            http_client_request request;
+            request.method = "GET";
+            request.path = "/file/bot" + token_ + "/" + *encoded_path;
+            request.timeout = options_.request_timeout;
+            auto on_response = [callback = std::move(callback)](const error_code& ec,
+                                  const http_client_response& response) mutable {
+                if (!callback) return;
+                if (ec) {
+                    callback(error::from_code(ec), {});
+                    return;
+                }
+                if (response.status < 200 || response.status >= 300) {
+                    error err;
+                    err.code = make_error_code(errc::http_error);
+                    err.api_code = response.status;
+                    err.description = "HTTP " + std::to_string(response.status);
+                    callback(err, {});
+                    return;
+                }
+                callback({}, response.body);
+            };
+            if (reserved_id != 0)
+                return client_->async_request_with_id(reserved_id, std::move(request), std::move(on_response));
+            return client_->async_request(std::move(request), std::move(on_response));
+        }
+
+        void unregister_cancel_flag(const http_client::request_id id) {
+            std::lock_guard lock(cancel_mutex_);
+            cancel_flags_.erase(id);
+        }
+
+                // Sends a JSON POST /bot<token>/<method>
+        http_client::request_id call_json(const std::string_view method, std::string body,
+            const std::chrono::milliseconds timeout, result_cb callback) {
+            return call_raw(method, "application/json", std::move(body), timeout, std::move(callback));
         }
 
         // The transport core of every Bot API call: checks the token, sends POST /bot<token>/<method> and decodes
         // either {"ok":true,"result":...} or a Bot API/HTTP error into telegram::error
-        void call_raw(const std::string_view method, std::string content_type, std::string body,            const std::chrono::milliseconds timeout, result_cb callback) {
+        http_client::request_id call_raw(const std::string_view method, std::string content_type, std::string body,
+            const std::chrono::milliseconds timeout, result_cb callback,
+            const http_client::request_id reserved_id = 0) {
             if (token_.empty()) {
+                if (reserved_id != 0) client_->discard_request_id(reserved_id);
                 auto self = shared_from_this();
-                asio::post(executor_, [self, callback = std::move(callback)]() mutable {
-                    if (callback) callback(error::from_code(make_error_code(errc::empty_token)), {});
+                asio::post(client_->get_executor(), [self, callback = std::move(callback)]() mutable {
+                    detail::invoke_safely([&] {
+                        if (callback) callback(error::from_code(make_error_code(errc::empty_token)), {});
+                    });
                 });
-                return;
+                return reserved_id;
             }
             http_client_request request;
             request.method = "POST";
@@ -1110,8 +1409,7 @@ namespace ashprenger::telegram {
             request.content_type = std::move(content_type);
             request.body = std::move(body);
             request.timeout = timeout;
-            client_->async_request(std::move(request),
-                [callback = std::move(callback)](const error_code& ec, const http_client_response& response) mutable {
+            auto on_response = [callback = std::move(callback)](const error_code& ec, const http_client_response& response) mutable {
                     if (!callback) return;
                     if (ec) {
                         callback(error::from_code(ec), {});
@@ -1162,22 +1460,27 @@ namespace ashprenger::telegram {
                     result.description = "HTTP " + std::to_string(response.status) +
                         (description.empty() ? std::string() : ": " + description);
                     callback(result, {});
-                });
+            };
+            if (reserved_id != 0)
+                return client_->async_request_with_id(reserved_id, std::move(request), std::move(on_response));
+            return client_->async_request(std::move(request), std::move(on_response));
         }
 
         // Common implementation of the sendMessage overloads
-        void send_message_impl(json::value chat_id, std::string text, const send_options& options,            message_cb callback) {
+        http_client::request_id send_message_impl(json::value chat_id, std::string text, const send_options& options,
+            message_cb callback) {
             json::object params;
             params.set("chat_id", std::move(chat_id)).set("text", std::move(text));
             apply_send_options(params, options);
-            async_call("sendMessage", std::move(params),
+            return async_call("sendMessage", std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     deliver<message>(err, result, callback);
                 });
         }
 
         // editMessageText ignores the send-only options (notifications, replies, threads)
-        void edit_message_text_impl(json::value chat_id, const std::int64_t message_id, std::string text,            const send_options& options, result_cb callback) {
+        http_client::request_id edit_message_text_impl(json::value chat_id, const std::int64_t message_id,
+            std::string text, const send_options& options, result_cb callback) {
             json::object params;
             params.set("chat_id", std::move(chat_id)).set("message_id", message_id).set("text", std::move(text));
             send_options edit_options = options;
@@ -1187,25 +1490,27 @@ namespace ashprenger::telegram {
             edit_options.protect_content.reset();
             edit_options.message_thread_id.reset();
             apply_send_options(params, edit_options);
-            async_call("editMessageText", std::move(params), std::move(callback));
+            return async_call("editMessageText", std::move(params), std::move(callback));
         }
 
         // Common path of sendPhoto/sendDocument with a file_id or URL
-        void send_media(const std::string_view method, json::value chat_id, const std::string_view media_field,            std::string media, std::string caption, const send_options& options, message_cb callback) {
+        http_client::request_id send_media(const std::string_view method, json::value chat_id,
+            const std::string_view media_field, std::string media, std::string caption, const send_options& options,
+            message_cb callback) {
             json::object params;
             params.set("chat_id", std::move(chat_id)).set(std::string(media_field), std::move(media));
             if (!caption.empty()) params.set("caption", std::move(caption));
             apply_send_options(params, options);
-            async_call(method, std::move(params),
+            return async_call(method, std::move(params),
                 [callback = std::move(callback)](const error& err, const json::value& result) {
                     deliver<message>(err, result, callback);
                 });
         }
 
-        void send_upload(const std::string_view method, json::value chat_id, const std::string_view media_field,
-            std::string filename, std::string data, std::string caption, const send_options& options,
-            message_cb callback) {
-            send_upload_data(method, std::move(chat_id), media_field, std::move(filename),
+        http_client::request_id send_upload(const std::string_view method, json::value chat_id,
+            const std::string_view media_field, std::string filename, std::string data, std::string caption,
+            const send_options& options, message_cb callback) {
+            return send_upload_data(method, std::move(chat_id), media_field, std::move(filename),
                 "application/octet-stream", std::move(data), std::move(caption), options, std::move(callback));
         }
 
@@ -1213,6 +1518,8 @@ namespace ashprenger::telegram {
         std::string token_;
         api_options options_;
         std::shared_ptr<http_client> client_;
+        mutable std::mutex cancel_mutex_;
+        std::unordered_map<http_client::request_id, std::shared_ptr<std::atomic<bool>>> cancel_flags_;
     };
 
 } // namespace ashprenger::telegram

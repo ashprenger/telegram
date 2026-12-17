@@ -109,7 +109,7 @@ namespace ashprenger::telegram {
         std::optional<std::string> username;
         std::optional<std::string> language_code;
         bool is_premium {false};
-        std::optional<std::string> added_to_attachment_menu;
+        std::optional<bool> added_to_attachment_menu;
         bool can_join_groups {false};
         bool can_read_all_group_messages {false};
         bool supports_inline_queries {false};
@@ -131,7 +131,7 @@ namespace ashprenger::telegram {
             result.username = detail::string_member(value, "username");
             result.language_code = detail::string_member(value, "language_code");
             result.is_premium = detail::bool_or(value, "is_premium");
-            result.added_to_attachment_menu = detail::string_member(value, "added_to_attachment_menu");
+            result.added_to_attachment_menu = detail::bool_member(value, "added_to_attachment_menu");
             result.can_join_groups = detail::bool_or(value, "can_join_groups");
             result.can_read_all_group_messages = detail::bool_or(value, "can_read_all_group_messages");
             result.supports_inline_queries = detail::bool_or(value, "supports_inline_queries");
@@ -150,6 +150,7 @@ namespace ashprenger::telegram {
             if (can_join_groups) object.set("can_join_groups", true);
             if (can_read_all_group_messages) object.set("can_read_all_group_messages", true);
             if (supports_inline_queries) object.set("supports_inline_queries", true);
+            if (can_connect_to_business) object.set("can_connect_to_business", true);
             return object;
         }
     };
@@ -191,7 +192,7 @@ namespace ashprenger::telegram {
 
         [[nodiscard]] std::string_view result_type() const {
             if (type != chat_type::unknown) return chat_type_name(type);
-            return type_name ? std::string_view(*type_name) : std::string_view("private");
+            return type_name ? std::string_view(*type_name) : chat_type_name(chat_type::unknown);
         }
     };
 
@@ -231,6 +232,14 @@ namespace ashprenger::telegram {
             result.file_size = detail::int_member(value, "file_size");
             return result;
         }
+
+        [[nodiscard]] json::object to_json() const {
+            json::object object;
+            object.set("file_id", file_id).set("file_unique_id", file_unique_id).set("file_name", file_name);
+            if (mime_type) object.set("mime_type", *mime_type);
+            if (file_size) object.set("file_size", *file_size);
+            return object;
+        }
     };
 
     // A geographical point (Bot API Location)
@@ -247,6 +256,13 @@ namespace ashprenger::telegram {
                 result.horizontal_accuracy = v->as_float();
             return result;
         }
+
+        [[nodiscard]] json::object to_json() const {
+            json::object object;
+            object.set("longitude", longitude).set("latitude", latitude);
+            if (horizontal_accuracy) object.set("horizontal_accuracy", *horizontal_accuracy);
+            return object;
+        }
     };
 
     // A phone contact shared by the user (Bot API Contact)
@@ -254,7 +270,7 @@ namespace ashprenger::telegram {
         std::string phone_number;
         std::string first_name;
         std::optional<std::string> last_name;
-        std::optional<std::string> user_id;
+        std::optional<std::int64_t> user_id;
         std::optional<std::string> vcard;
 
         static contact from_json(const json::value& value) {
@@ -262,9 +278,18 @@ namespace ashprenger::telegram {
             result.phone_number = detail::string_or(value, "phone_number");
             result.first_name = detail::string_or(value, "first_name");
             result.last_name = detail::string_member(value, "last_name");
-            result.user_id = detail::string_member(value, "user_id");
+            result.user_id = detail::int_member(value, "user_id");
             result.vcard = detail::string_member(value, "vcard");
             return result;
+        }
+
+        [[nodiscard]] json::object to_json() const {
+            json::object object;
+            object.set("phone_number", phone_number).set("first_name", first_name);
+            if (last_name) object.set("last_name", *last_name);
+            if (user_id) object.set("user_id", *user_id);
+            if (vcard) object.set("vcard", *vcard);
+            return object;
         }
     };
 
@@ -286,6 +311,15 @@ namespace ashprenger::telegram {
             result.language = detail::string_member(value, "language");
             result.custom_emoji_id = detail::string_member(value, "custom_emoji_id");
             return result;
+        }
+
+        [[nodiscard]] json::object to_json() const {
+            json::object object;
+            object.set("type", type).set("offset", offset).set("length", length);
+            if (url) object.set("url", *url);
+            if (language) object.set("language", *language);
+            if (custom_emoji_id) object.set("custom_emoji_id", *custom_emoji_id);
+            return object;
         }
     };
 
@@ -342,6 +376,31 @@ namespace ashprenger::telegram {
         }
 
         [[nodiscard]] const user& user() const { return user_info; }
+    };
+
+    // A change of a member's status in a chat (Bot API ChatMemberUpdated: my_chat_member / chat_member updates)
+    struct chat_member_updated {
+        chat chat_info;
+        user from;
+        std::int64_t date {0};
+        chat_member old_chat_member;
+        chat_member new_chat_member;
+
+        static chat_member_updated from_json(const json::value& value) {
+            chat_member_updated result;
+            if (const auto* chat_value = detail::member(value, "chat"); chat_value && chat_value->is_object())
+                result.chat_info = chat::from_json(*chat_value);
+            if (const auto* from_value = detail::member(value, "from"); from_value && from_value->is_object())
+                result.from = user::from_json(*from_value);
+            result.date = detail::int_or(value, "date");
+            if (const auto* old_value = detail::member(value, "old_chat_member");
+                old_value && old_value->is_object())
+                result.old_chat_member = chat_member::from_json(*old_value);
+            if (const auto* new_value = detail::member(value, "new_chat_member");
+                new_value && new_value->is_object())
+                result.new_chat_member = chat_member::from_json(*new_value);
+            return result;
+        }
     };
 
     // A message of any chat (Bot API Message): text, caption, media, the Mini App data and the quoted message
@@ -427,6 +486,8 @@ namespace ashprenger::telegram {
             return best ? best->file_id : std::string();
         }
 
+        // Serializes the modeled message fields (entities, document, location, contact, web_app_data, reply, ...);
+        // media kinds that have no dedicated member in this struct (sticker, video, audio, poll, ...) are omitted.
         [[nodiscard]] json::object to_json() const {
             json::object object;
             object.set("message_id", message_id).set("date", date).set("chat", chat.to_json());
@@ -436,6 +497,16 @@ namespace ashprenger::telegram {
             if (edit_date) object.set("edit_date", *edit_date);
             if (text) object.set("text", *text);
             if (caption) object.set("caption", *caption);
+            if (!entities.empty()) {
+                json::array list;
+                for (const auto& item : entities) list.push_back(item.to_json());
+                object.set("entities", std::move(list));
+            }
+            if (!caption_entities.empty()) {
+                json::array list;
+                for (const auto& item : caption_entities) list.push_back(item.to_json());
+                object.set("caption_entities", std::move(list));
+            }
             if (!photo.empty()) {
                 json::array items;
                 for (const auto& item : photo) {
@@ -447,9 +518,15 @@ namespace ashprenger::telegram {
                 }
                 object.set("photo", std::move(items));
             }
+            if (document) object.set("document", document->to_json());
+            if (location) object.set("location", location->to_json());
+            if (contact) object.set("contact", contact->to_json());
             if (web_app_data) object.set("web_app_data", web_app_data->to_json());
             if (reply_to_message) object.set("reply_to_message", reply_to_message->to_json());
             if (media_group_id) object.set("media_group_id", *media_group_id);
+            if (author_signature) object.set("author_signature", *author_signature);
+            if (is_topic_message) object.set("is_topic_message", true);
+            if (has_protected_content) object.set("has_protected_content", true);
             return object;
         }
     };
@@ -552,6 +629,8 @@ namespace ashprenger::telegram {
         std::optional<::ashprenger::telegram::inline_query> inline_query;
         std::optional<::ashprenger::telegram::chosen_inline_result> chosen_inline_result;
         std::optional<::ashprenger::telegram::pre_checkout_query> pre_checkout_query;
+        std::optional<chat_member_updated> my_chat_member;
+        std::optional<chat_member_updated> chat_member;
         json::value raw {json::value::empty_object()};
 
         [[nodiscard]] std::string_view kind() const {
@@ -563,6 +642,8 @@ namespace ashprenger::telegram {
             if (inline_query) return "inline_query";
             if (chosen_inline_result) return "chosen_inline_result";
             if (pre_checkout_query) return "pre_checkout_query";
+            if (my_chat_member) return "my_chat_member";
+            if (chat_member) return "chat_member";
             return "unknown";
         }
 
@@ -582,12 +663,16 @@ namespace ashprenger::telegram {
             if (inline_query) return &inline_query->from;
             if (chosen_inline_result) return &chosen_inline_result->from;
             if (pre_checkout_query) return &pre_checkout_query->from;
+            if (my_chat_member) return &my_chat_member->from;
+            if (chat_member) return &chat_member->from;
             return nullptr;
         }
 
         [[nodiscard]] std::int64_t chat_id() const {
             if (callback_query && callback_query->message) return callback_query->message->chat.id;
             if (const auto* msg = as_message()) return msg->chat.id;
+            if (my_chat_member) return my_chat_member->chat_info.id;
+            if (chat_member) return chat_member->chat_info.id;
             return 0;
         }
 
@@ -611,6 +696,10 @@ namespace ashprenger::telegram {
                 result.chosen_inline_result = chosen_inline_result::from_json(*chosen);
             if (const auto* checkout = detail::member(value, "pre_checkout_query"); checkout && checkout->is_object())
                 result.pre_checkout_query = pre_checkout_query::from_json(*checkout);
+            if (const auto* my_member = detail::member(value, "my_chat_member"); my_member && my_member->is_object())
+                result.my_chat_member = chat_member_updated::from_json(*my_member);
+            if (const auto* member = detail::member(value, "chat_member"); member && member->is_object())
+                result.chat_member = chat_member_updated::from_json(*member);
             return result;
         }
     };

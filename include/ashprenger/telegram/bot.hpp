@@ -16,6 +16,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <stdexcept>
@@ -322,6 +323,7 @@ namespace ashprenger::telegram {
         // The user name of the bot (without '@'), used to ignore "/command@OtherBot" of other bots in groups
         void set_username(std::string username) {
             if (!username.empty() && username.front() == '@') username.erase(username.begin());
+            std::lock_guard lock(registry_mutex_);
             username_ = detail::to_lower_ascii(std::move(username));
         }
 
@@ -340,6 +342,7 @@ namespace ashprenger::telegram {
         subscription_id add_command(std::string_view command, command_handler handler,
             std::string description = {}) {
             const auto name = normalize_command(command);
+            std::lock_guard lock(registry_mutex_);
             const auto id = next_id();
             commands_[name].push_back(command_entry {id, std::move(handler)});
             if (!description.empty()) command_descriptions_[name] = std::move(description);
@@ -355,57 +358,68 @@ namespace ashprenger::telegram {
 
         // Messages with text that no command handler has taken
         subscription_id on_text(message_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_text_ = std::move(handler);
             on_text_id_ = next_id();
             return on_text_id_;
         }
         // Messages that no specific handler has taken (photos, stickers, unknown commands without on_text...)
         subscription_id on_message(message_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_message_ = std::move(handler);
             on_message_id_ = next_id();
             return on_message_id_;
         }
         // Data sent by a Mini App (reply keyboard web_app button or Telegram.WebApp.sendData)
         subscription_id on_web_app_data(web_app_data_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_web_app_data_ = std::move(handler);
             on_web_app_id_ = next_id();
             return on_web_app_id_;
         }
         // Any callback query (used when no on_callback*/ filter matched)
         subscription_id on_callback_query(callback_query_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_callback_query_ = std::move(handler);
             on_callback_query_id_ = next_id();
             return on_callback_query_id_;
         }
         // Inline mode queries
         subscription_id on_inline_query(inline_query_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_inline_query_ = std::move(handler);
             on_inline_query_id_ = next_id();
             return on_inline_query_id_;
         }
         // Chosen inline result and pre-checkout query (payment confirmation)
-        subscription_id on_chosen_inline_result(std::function<void(const chosen_inline_result&, api&)> handler) {            on_chosen_inline_result_ = std::move(handler);
+        subscription_id on_chosen_inline_result(std::function<void(const chosen_inline_result&, api&)> handler) {
+            std::lock_guard lock(registry_mutex_);
+            on_chosen_inline_result_ = std::move(handler);
             on_chosen_inline_result_id_ = next_id();
             return on_chosen_inline_result_id_;
         }
         subscription_id on_pre_checkout_query(std::function<void(const pre_checkout_query&, api&)> handler) {
+            std::lock_guard lock(registry_mutex_);
             on_pre_checkout_query_ = std::move(handler);
             on_pre_checkout_query_id_ = next_id();
             return on_pre_checkout_query_id_;
         }
         // Called for every update before the specific handler (logging, metrics)
         subscription_id on_update(update_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_update_ = std::move(handler);
             on_update_id_ = next_id();
             return on_update_id_;
         }
         // Polling errors and handler exceptions
         subscription_id on_polling_error(error_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_polling_error_ = std::move(handler);
             on_polling_error_id_ = next_id();
             return on_polling_error_id_;
         }
         subscription_id on_handler_error(exception_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             on_handler_error_ = std::move(handler);
             on_handler_error_id_ = next_id();
             return on_handler_error_id_;
@@ -431,6 +445,7 @@ namespace ashprenger::telegram {
 
         // Middleware chain (logging, rate limit, dialogs, ...). Runs before on_update and routing.
         subscription_id use(middleware handler) {
+            std::lock_guard lock(registry_mutex_);
             const auto id = next_id();
             middlewares_.push_back(middleware_entry {id, std::move(handler)});
             return id;
@@ -439,6 +454,7 @@ namespace ashprenger::telegram {
         // Removes a handler registered by any on_*/add_*/use method
         bool off(const subscription_id id) {
             if (id == 0) return false;
+            std::lock_guard lock(registry_mutex_);
             bool removed = false;
             for (auto it = commands_.begin(); it != commands_.end();) {
                 auto& entries = it->second;
@@ -455,7 +471,9 @@ namespace ashprenger::telegram {
             }
             const auto erase_filters = [&] {
                 const auto before = callback_filters_.size();
-                std::erase_if(callback_filters_, [id](const callback_filter& filter) { return filter.id == id; });
+                std::erase_if(callback_filters_, [id](const std::shared_ptr<callback_filter>& filter) {
+                    return filter->id == id;
+                });
                 if (callback_filters_.size() != before) removed = true;
             };
             erase_filters();
@@ -488,9 +506,11 @@ namespace ashprenger::telegram {
             api::bool_cb callback = {}) {
             auto self = shared_from_this();
             api_->set_my_commands(commands, std::move(language_code), std::nullopt,
-                [this, self, callback = std::move(callback)](const error& err, bool ok) {
-                    if (err) report_api_error(err);
-                    if (callback) callback(err, ok);
+                [this, self, callback = std::move(callback)](const error& err, bool ok) mutable {
+                    asio::post(strand_, [this, self, err, ok, callback = std::move(callback)]() mutable {
+                        if (err) report_api_error(err);
+                        guarded("callback", [&] { if (callback) callback(err, ok); });
+                    });
                 });
         }
 
@@ -506,8 +526,11 @@ namespace ashprenger::telegram {
         // Publishes the descriptions given to on_command(name, description, handler) / add_command(..., description)
         void set_commands_from_handlers(std::string language_code = {}, api::bool_cb callback = {}) {
             std::vector<bot_command> list;
-            for (const auto& [name, description] : command_descriptions_)
-                if (!description.empty()) list.push_back(bot_command {name, description});
+            {
+                std::lock_guard lock(registry_mutex_);
+                for (const auto& [name, description] : command_descriptions_)
+                    if (!description.empty()) list.push_back(bot_command {name, description});
+            }
             set_commands(list, std::move(language_code), std::move(callback));
         }
 
@@ -515,9 +538,11 @@ namespace ashprenger::telegram {
             auto self = shared_from_this();
             menu_button_web_app menu {std::move(text), {std::move(url)}};
             api_->set_chat_menu_button(menu.to_json(),
-                [this, self, callback = std::move(callback)](const error& err, bool ok) {
-                    if (err) report_api_error(err);
-                    if (callback) callback(err, ok);
+                [this, self, callback = std::move(callback)](const error& err, bool ok) mutable {
+                    asio::post(strand_, [this, self, err, ok, callback = std::move(callback)]() mutable {
+                        if (err) report_api_error(err);
+                        guarded("callback", [&] { if (callback) callback(err, ok); });
+                    });
                 });
         }
 
@@ -552,30 +577,39 @@ namespace ashprenger::telegram {
         // deleteWebhook (drop pending) -> getMe (for set_username) -> start_polling
         void start_polling_clean(polling_options options = {}, std::function<void(const error&)> callback = {}) {
             auto self = shared_from_this();
-            api_->delete_webhook(true, [this, self, options = std::move(options), callback](const error& err, bool) {
-                if (err) {
-                    report_api_error(err);
-                    if (callback) callback(err);
-                    return;
-                }
-                api_->get_me([this, self, options, callback](const error& me_err, const user& me) {
-                    if (me_err) report_api_error(me_err);
-                    asio::post(strand_, [this, self, options, callback, me_err, me]() mutable {
-                        if (!me_err && me.username) set_username(*me.username);
-                        start_polling(options);
-                        if (callback) callback(me_err);
+            api_->delete_webhook(true,
+                [this, self, options = std::move(options), callback](const error& err, bool) mutable {
+                    if (err) {
+                        asio::post(strand_, [this, self, err, callback = std::move(callback)]() mutable {
+                            report_api_error(err);
+                            guarded("callback", [&] { if (callback) callback(err); });
+                        });
+                        return;
+                    }
+                    api_->get_me([this, self, options = std::move(options), callback = std::move(callback)](
+                                     const error& me_err, const user& me) mutable {
+                        asio::post(strand_,
+                            [this, self, options = std::move(options), callback = std::move(callback), me_err, me]() mutable {
+                                if (me_err) report_api_error(me_err);
+                                else if (me.username) set_username(*me.username);
+                                start_polling(options);
+                                guarded("callback", [&] { if (callback) callback(me_err); });
+                            });
                     });
                 });
-            });
         }
 
-        // Stops after the current getUpdates finishes. Called from a handler it takes effect at once.
+        // Stops polling and cancels the in-flight getUpdates request. Called from a handler it takes effect at once.
         void stop_polling() {
             auto self = shared_from_this();
             asio::dispatch(strand_, [this, self] {
                 polling_.store(false);
                 ++generation_;
                 if (retry_timer_) retry_timer_->cancel();
+                if (poll_request_id_ != 0) {
+                    api_->client()->cancel_request(poll_request_id_);
+                    poll_request_id_ = 0;
+                }
             });
         }
 
@@ -655,35 +689,48 @@ namespace ashprenger::telegram {
         subscription_id replace_command(const std::string_view command, std::optional<std::string> description,
             command_handler handler) {
             const auto name = normalize_command(command);
+            std::lock_guard lock(registry_mutex_);
             commands_.erase(name);
             const auto id = next_id();
             commands_[name].push_back(command_entry {id, std::move(handler)});
             if (description) command_descriptions_[name] = std::move(*description);
+            else command_descriptions_.erase(name);
             return id;
         }
 
         subscription_id add_callback_filter(const callback_match kind, std::string pattern,
             std::optional<std::regex> expression, callback_query_handler handler) {
+            std::lock_guard lock(registry_mutex_);
             const auto id = next_id();
-            callback_filters_.push_back(callback_filter {id, kind, std::move(pattern), std::move(expression),
-                std::move(handler)});
+            callback_filters_.push_back(std::make_shared<callback_filter>(
+                callback_filter {id, kind, std::move(pattern), std::move(expression), std::move(handler)}));
             return id;
         }
 
         // Reports an API/polling error to on_polling_error without letting the handler escape
         void report_api_error(const error& err) noexcept {
-            if (!on_polling_error_) return;
+            error_handler handler;
+            {
+                std::lock_guard lock(registry_mutex_);
+                handler = on_polling_error_;
+            }
+            if (!handler) return;
             try {
-                on_polling_error_(err);
+                handler(err);
             } catch (...) {
             }
         }
 
         // Reports a handler exception to on_handler_error (the bot never terminates on a throwing handler)
         void report_handler_error(const std::string& message) noexcept {
-            if (!on_handler_error_) return;
+            exception_handler handler;
+            {
+                std::lock_guard lock(registry_mutex_);
+                handler = on_handler_error_;
+            }
+            if (!handler) return;
             try {
-                on_handler_error_(message);
+                handler(message);
             } catch (...) {
             }
         }
@@ -704,8 +751,11 @@ namespace ashprenger::telegram {
         void dispatch_on_strand(update upd) {
             const auto shared_upd = std::make_shared<update>(std::move(upd));
             auto chain = std::make_shared<std::vector<middleware>>();
-            chain->reserve(middlewares_.size());
-            for (const auto& entry : middlewares_) chain->push_back(entry.handler);
+            {
+                std::lock_guard lock(registry_mutex_);
+                chain->reserve(middlewares_.size());
+                for (const auto& entry : middlewares_) chain->push_back(entry.handler);
+            }
             auto index = std::make_shared<std::size_t>(0);
             auto next = std::make_shared<std::function<void()>>();
             *next = [this, shared_upd, chain, index, next]() {
@@ -720,7 +770,13 @@ namespace ashprenger::telegram {
                             ? &*shared_upd->as_message()->web_app_data : nullptr,
                         *api_,
                     };
-                    guarded("middleware", [&] { item(context, *next); });
+                    auto called = std::make_shared<bool>(false);
+                    std::function<void()> once = [called, next] {
+                        if (*called) return;
+                        *called = true;
+                        (*next)();
+                    };
+                    guarded("middleware", [&] { item(context, once); });
                     return;
                 }
                 dispatch_handlers(*shared_upd);
@@ -730,87 +786,125 @@ namespace ashprenger::telegram {
 
         // Routes one update: on_update first, then callback filters / inline / chosen / checkout / web_app_data /
         // command / text / message fallback. on_web_app_data, commands and text handlers stop the fallthrough.
+        // Handlers/filters/commands are copied under the registry lock first, so a handler may safely register or
+        // remove handlers (and its own std::function) while an update is being dispatched.
         void dispatch_handlers(update& upd) {
-            if (on_update_) guarded("on_update", [this, &upd] { on_update_(upd, *api_); });
+            const message* msg = upd.as_message();
+            std::optional<command> cmd;
+            if (msg && msg->text) {
+                auto parsed = parse_command(*msg->text);
+                if (parsed.is_command()) cmd = std::move(parsed);
+            }
+
+            update_handler on_update;
+            callback_query_handler on_callback_query;
+            inline_query_handler on_inline_query;
+            std::function<void(const chosen_inline_result&, api&)> on_chosen;
+            std::function<void(const pre_checkout_query&, api&)> on_pre_checkout;
+            web_app_data_handler on_web_app;
+            message_handler on_text_handler;
+            message_handler on_message_handler;
+            std::vector<std::shared_ptr<callback_filter>> filters;
+            std::vector<command_handler> command_handlers;
+            std::string username;
+            {
+                std::lock_guard lock(registry_mutex_);
+                username = username_;
+                on_update = on_update_;
+                if (upd.callback_query) {
+                    on_callback_query = on_callback_query_;
+                    filters = callback_filters_;
+                } else if (upd.inline_query) {
+                    on_inline_query = on_inline_query_;
+                } else if (upd.chosen_inline_result) {
+                    on_chosen = on_chosen_inline_result_;
+                } else if (upd.pre_checkout_query) {
+                    on_pre_checkout = on_pre_checkout_query_;
+                } else if (msg) {
+                    if (msg->web_app_data) on_web_app = on_web_app_data_;
+                    if (msg->text) on_text_handler = on_text_;
+                    on_message_handler = on_message_;
+                    if (cmd) {
+                        if (const auto it = commands_.find(cmd->name); it != commands_.end())
+                            for (const auto& entry : it->second) command_handlers.push_back(entry.handler);
+                    }
+                }
+            }
+
+            if (on_update) guarded("on_update", [&] { on_update(upd, *api_); });
 
             if (upd.callback_query) {
                 const callback_context context {upd, *upd.callback_query, api_};
                 bool matched = false;
-                for (const auto& filter : callback_filters_) {
-                    if (!filter.handler) continue;
-                    const std::string& data = upd.callback_query->data.has_value()
-                        ? *upd.callback_query->data : empty_string();
+                const std::string& data = upd.callback_query->data.has_value()
+                    ? *upd.callback_query->data : empty_string();
+                for (const auto& filter_ptr : filters) {
+                    if (!filter_ptr || !filter_ptr->handler) continue;
+                    const auto& filter = *filter_ptr;
                     bool match = false;
                     if (filter.kind == callback_match::exact) match = data == filter.pattern;
                     else if (filter.kind == callback_match::prefix) match = data.starts_with(filter.pattern);
                     else if (filter.expression) match = std::regex_match(data, *filter.expression);
                     if (!match) continue;
                     matched = true;
-                    const auto handler = filter.handler;
-                    guarded("on_callback", [&handler, &context] { handler(context); });
+                    guarded("on_callback", [&] { filter.handler(context); });
                 }
-                if (!matched && on_callback_query_) {
-                    guarded("on_callback_query", [this, &context] { on_callback_query_(context); });
+                if (!matched && on_callback_query) {
+                    guarded("on_callback_query", [&] { on_callback_query(context); });
                 }
                 return;
             }
             if (upd.inline_query) {
-                if (on_inline_query_) {
+                if (on_inline_query) {
                     inline_context context {upd, *upd.inline_query, api_};
-                    guarded("on_inline_query", [this, &context] { on_inline_query_(context); });
+                    guarded("on_inline_query", [&] { on_inline_query(context); });
                 }
                 return;
             }
             if (upd.chosen_inline_result) {
-                if (on_chosen_inline_result_) {
-                    guarded("on_chosen_inline_result", [this, &upd] {
-                        on_chosen_inline_result_(*upd.chosen_inline_result, *api_);
-                    });
+                if (on_chosen) {
+                    guarded("on_chosen_inline_result", [&] { on_chosen(*upd.chosen_inline_result, *api_); });
                 }
                 return;
             }
             if (upd.pre_checkout_query) {
-                if (on_pre_checkout_query_) {
-                    guarded("on_pre_checkout_query", [this, &upd] {
-                        on_pre_checkout_query_(*upd.pre_checkout_query, *api_);
-                    });
+                if (on_pre_checkout) {
+                    guarded("on_pre_checkout_query", [&] { on_pre_checkout(*upd.pre_checkout_query, *api_); });
                 }
                 return;
             }
-            const message* msg = upd.as_message();
             if (!msg) return;
 
-            if (msg->web_app_data && on_web_app_data_) {
+            if (msg->web_app_data && on_web_app) {
                 web_app_context context {upd, *msg, *msg->web_app_data, api_};
-                guarded("on_web_app_data", [this, &context] { on_web_app_data_(context); });
+                guarded("on_web_app_data", [&] { on_web_app(context); });
                 return;
             }
 
-            if (msg->text) {
-                const auto cmd = parse_command(*msg->text);
-                if (cmd.is_command()) {
-                    const bool for_other_bot = !cmd.mention.empty() && !username_.empty() &&
-                        detail::to_lower_ascii(cmd.mention) != username_;
-                    if (!for_other_bot) {
-                        if (const auto it = commands_.find(cmd.name); it != commands_.end() && !it->second.empty()) {
-                            message_context context {upd, *msg, api_};
-                            for (const auto& entry : it->second) {
-                                const auto handler = entry.handler;
-                                guarded("on_command", [&handler, &context, &cmd] { handler(context, cmd.args); });
-                            }
-                            return;
-                        }
-                    }
+            if (cmd) {
+                const bool for_other_bot = !cmd->mention.empty() && !username.empty() &&
+                    detail::to_lower_ascii(cmd->mention) != username;
+                if (for_other_bot) {
+                    // Explicitly addressed to another bot in a group: ignore it instead of showing it to on_text
+                    return;
                 }
-                if (on_text_) {
+                if (!command_handlers.empty()) {
                     message_context context {upd, *msg, api_};
-                    guarded("on_text", [this, &context] { on_text_(context); });
+                    for (const auto& handler : command_handlers)
+                        guarded("on_command", [&] { handler(context, cmd->args); });
                     return;
                 }
             }
-            if (on_message_) {
+            if (msg->text) {
+                if (on_text_handler) {
+                    message_context context {upd, *msg, api_};
+                    guarded("on_text", [&] { on_text_handler(context); });
+                    return;
+                }
+            }
+            if (on_message_handler) {
                 message_context context {upd, *msg, api_};
-                guarded("on_message", [this, &context] { on_message_(context); });
+                guarded("on_message", [&] { on_message_handler(context); });
             }
         }
 
@@ -824,9 +918,10 @@ namespace ashprenger::telegram {
             if (!polling_.load() || generation != generation_) return;
             get_updates_options options = polling_options_.updates;
             options.offset = offset_.load();
-            api_->get_updates(std::move(options),
+            poll_request_id_ = api_->get_updates(std::move(options),
                 [this, self = shared_from_this(), generation](const error& err, const std::vector<update>& updates) {
                     asio::post(strand_, [this, self, generation, err, updates] {
+                        if (generation == generation_) poll_request_id_ = 0;
                         on_poll_result(generation, err, updates);
                     });
                 });
@@ -849,12 +944,7 @@ namespace ashprenger::telegram {
         void on_poll_result(const std::uint64_t generation, const error& err, const std::vector<update>& updates) {
             if (!polling_.load() || generation != generation_) return;
             if (err) {
-                if (on_polling_error_) {
-                    try {
-                        on_polling_error_(err);
-                    } catch (...) {
-                    }
-                }
+                report_api_error(err);
                 // An invalid token, a removed bot or a broken configuration will never start working: stop
                 if ((err.code == errc::api_error && (err.api_code == 401 || err.api_code == 404)) ||
                     err.code == errc::empty_token || err.code == errc::invalid_base_url) {
@@ -878,11 +968,12 @@ namespace ashprenger::telegram {
         asio::strand<asio::any_io_executor> strand_;
         std::shared_ptr<api> api_;
         std::string username_;
+        mutable std::recursive_mutex registry_mutex_;
 
         subscription_id next_subscription_id_ {0};
         std::map<std::string, std::vector<command_entry>> commands_;
         std::map<std::string, std::string> command_descriptions_;
-        std::vector<callback_filter> callback_filters_;
+        std::vector<std::shared_ptr<callback_filter>> callback_filters_;
         std::vector<middleware_entry> middlewares_;
 
         subscription_id on_text_id_ {0}, on_message_id_ {0}, on_web_app_id_ {0}, on_callback_query_id_ {0};
@@ -906,6 +997,7 @@ namespace ashprenger::telegram {
         polling_options polling_options_;
         std::chrono::milliseconds retry_backoff_ms_ {1000};
         std::shared_ptr<asio::steady_timer> retry_timer_;
+        http_client::request_id poll_request_id_ {0};
     };
 
     // Runs io until it has no work or a signal arrives (the signal stops polling). Call start_polling()/serve first.
@@ -915,8 +1007,13 @@ namespace ashprenger::telegram {
         if (signals.size() != 0) {
             for (const int signal : signals) signal_set->add(signal);
             signal_set->async_wait([my_bot, &io, signal_set](const error_code& ec, int) {
-                if (!ec && my_bot) my_bot->stop_polling();
-                io.stop();
+                if (!ec && my_bot) {
+                    my_bot->stop_polling();
+                    // Let the stop_polling handler run on the bot strand before stopping the io_context
+                    asio::post(my_bot->get_executor(), [&io] { io.stop(); });
+                } else {
+                    io.stop();
+                }
             });
         }
         std::vector<std::thread> workers;

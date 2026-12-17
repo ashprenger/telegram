@@ -992,7 +992,7 @@ namespace {
                     check(inline_calls == 1, "inline handler called");
                     check(message_calls == 1, "on_message fallback for a message without text");
                     my_bot->async_dispatch(other_bot_command, [&] {
-                        check(start_calls == 1 && text_calls == 2, "command of another bot goes to on_text");
+                        check(start_calls == 1 && text_calls == 1, "command of another bot is ignored, not sent to on_text");
                         // A handler that throws is reported and does not stop the dispatcher
                         my_bot->on_text([&](const message_context&) { throw std::runtime_error("boom"); });
                         my_bot->async_dispatch(update::from_json(json::parse_value(
@@ -1214,6 +1214,49 @@ namespace {
         std::filesystem::remove_all(temp, ignored);
     }
 
+    // Request validation, callback exception safety and shutdown lifecycle of http_client
+    void test_http_client_validation_and_shutdown() {
+        fixture fx;
+        http_client_options options;
+        options.base_url = "http://127.0.0.1:1";
+        auto client = http_client::create(fx.io().get_executor(), options);
+        http_client_request bad;
+        bad.method = "POST";
+        bad.path = "/x";
+        bad.headers["X-Test"] = "value\r\nInjected: 1";
+        client->async_request(std::move(bad), [&, client](const error_code& ec, const http_client_response&) {
+            check(ec == make_error_code(errc::invalid_request), "header with CRLF rejected");
+            http_client_request bad_path;
+            bad_path.method = "POST";
+            bad_path.path = "/bad path";
+            client->async_request(std::move(bad_path), [&, client](const error_code& ec2, const http_client_response&) {
+                check(ec2 == make_error_code(errc::invalid_request), "path with space rejected");
+                client->shutdown();
+                http_client_request after;
+                after.path = "/after";
+                client->async_request(std::move(after), [&](const error_code& ec3, const http_client_response&) {
+                    check(ec3 == make_error_code(asio::error::operation_aborted),
+                        "request after shutdown rejected with operation_aborted");
+
+                    http_client_options spaced;
+                    spaced.base_url = "http://example.org/bad path";
+                    check(http_client::create(fx.io().get_executor(), spaced)->config_error() ==
+                              make_error_code(errc::invalid_base_url),
+                        "base_url with space rejected");
+                    auto throwing = http_client::create(fx.io().get_executor(), spaced);
+                    throwing->async_request({}, [](const error_code&, const http_client_response&) {
+                        throw std::runtime_error("callback exception");
+                    });
+                    throwing->async_request({}, [&](const error_code& ec4, const http_client_response&) {
+                        check(ec4 == make_error_code(errc::invalid_base_url), "callback exception swallowed");
+                        fx.finish();
+                    });
+                });
+            });
+        });
+        fx.run();
+    }
+
     // http_request helpers
     // http_request helpers: headers (case-insensitive), query parameters and Mini App initData extraction
     void test_http_request_helpers() {
@@ -1235,6 +1278,7 @@ int main() {
     test_http_client();
     test_http_client_errors_and_timeout();
     test_http_client_raw_responses();
+    test_http_client_validation_and_shutdown();
     test_api();
     test_bot_dispatcher();
     test_bot_polling();

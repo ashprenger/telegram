@@ -23,9 +23,9 @@ namespace ashprenger::telegram::generated {
         chat_ref chat_id {};
         std::string question {};
         std::vector<std::string> options {};
-        bool is_anonymous {};
+        std::optional<bool> is_anonymous {};
         std::string type {};
-        bool allows_multiple_answers {};
+        std::optional<bool> allows_multiple_answers {};
         std::optional<std::int64_t> correct_option_id {};
         std::string explanation {};
         std::string explanation_parse_mode {};
@@ -41,9 +41,9 @@ namespace ashprenger::telegram::generated {
         params.set("chat_id", chat_ref_value(args.chat_id));
         params.set("question", args.question);
         params.set("options", args.options);
-        if (args.is_anonymous) params.set("is_anonymous", true);
+        if (args.is_anonymous) params.set("is_anonymous", *args.is_anonymous);
         if (!args.type.empty()) params.set("type", args.type);
-        if (args.allows_multiple_answers) params.set("allows_multiple_answers", true);
+        if (args.allows_multiple_answers) params.set("allows_multiple_answers", *args.allows_multiple_answers);
         if (args.correct_option_id) params.set("correct_option_id", *args.correct_option_id);
         if (!args.explanation.empty()) params.set("explanation", args.explanation);
         if (!args.explanation_parse_mode.empty()) params.set("explanation_parse_mode", args.explanation_parse_mode);
@@ -59,8 +59,8 @@ namespace ashprenger::telegram::generated {
         double longitude {};
         std::optional<double> horizontal_accuracy {};
         std::optional<std::int64_t> reply_to_message_id {};
-        bool disable_notification {};
-        bool protect_content {};
+        std::optional<bool> disable_notification {};
+        std::optional<bool> protect_content {};
     };
 
     // Calls sendLocation through api::async_call(); callback receives telegram::error and the "result"
@@ -73,8 +73,8 @@ namespace ashprenger::telegram::generated {
         params.set("longitude", args.longitude);
         if (args.horizontal_accuracy) params.set("horizontal_accuracy", *args.horizontal_accuracy);
         if (args.reply_to_message_id) params.set("reply_to_message_id", *args.reply_to_message_id);
-        if (args.disable_notification) params.set("disable_notification", true);
-        if (args.protect_content) params.set("protect_content", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
+        if (args.protect_content) params.set("protect_content", *args.protect_content);
         tg->async_call("sendLocation", std::move(params), std::move(callback));
     }
 
@@ -85,7 +85,7 @@ namespace ashprenger::telegram::generated {
         std::string first_name {};
         std::string last_name {};
         std::string vcard {};
-        bool disable_notification {};
+        std::optional<bool> disable_notification {};
     };
 
     // Calls sendContact through api::async_call(); callback receives telegram::error and the "result"
@@ -98,7 +98,7 @@ namespace ashprenger::telegram::generated {
         params.set("first_name", args.first_name);
         if (!args.last_name.empty()) params.set("last_name", args.last_name);
         if (!args.vcard.empty()) params.set("vcard", args.vcard);
-        if (args.disable_notification) params.set("disable_notification", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
         tg->async_call("sendContact", std::move(params), std::move(callback));
     }
 
@@ -106,7 +106,7 @@ namespace ashprenger::telegram::generated {
     struct send_dice_args {
         chat_ref chat_id {};
         std::string emoji {};
-        bool disable_notification {};
+        std::optional<bool> disable_notification {};
     };
 
     // Calls sendDice through api::async_call(); callback receives telegram::error and the "result"
@@ -116,7 +116,7 @@ namespace ashprenger::telegram::generated {
         json::object params;
         params.set("chat_id", chat_ref_value(args.chat_id));
         if (!args.emoji.empty()) params.set("emoji", args.emoji);
-        if (args.disable_notification) params.set("disable_notification", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
         tg->async_call("sendDice", std::move(params), std::move(callback));
     }
 
@@ -128,7 +128,7 @@ namespace ashprenger::telegram::generated {
         std::string title {};
         std::string address {};
         std::string foursquare_id {};
-        bool disable_notification {};
+        std::optional<bool> disable_notification {};
     };
 
     // Calls sendVenue through api::async_call(); callback receives telegram::error and the "result"
@@ -142,7 +142,7 @@ namespace ashprenger::telegram::generated {
         params.set("title", args.title);
         params.set("address", args.address);
         if (!args.foursquare_id.empty()) params.set("foursquare_id", args.foursquare_id);
-        if (args.disable_notification) params.set("disable_notification", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
         tg->async_call("sendVenue", std::move(params), std::move(callback));
     }
 
@@ -151,8 +151,8 @@ namespace ashprenger::telegram::generated {
         chat_ref chat_id {};
         chat_ref from_chat_id {};
         std::int64_t message_id {};
-        bool disable_notification {};
-        bool protect_content {};
+        std::optional<bool> disable_notification {};
+        std::optional<bool> protect_content {};
     };
 
     // Calls forwardMessage through api::async_call(); callback receives telegram::error and the "result"
@@ -163,8 +163,8 @@ namespace ashprenger::telegram::generated {
         params.set("chat_id", chat_ref_value(args.chat_id));
         params.set("from_chat_id", chat_ref_value(args.from_chat_id));
         params.set("message_id", args.message_id);
-        if (args.disable_notification) params.set("disable_notification", true);
-        if (args.protect_content) params.set("protect_content", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
+        if (args.protect_content) params.set("protect_content", *args.protect_content);
         tg->async_call("forwardMessage", std::move(params), std::move(callback));
     }
 
@@ -172,10 +172,10 @@ namespace ashprenger::telegram::generated {
     struct copy_messages_args {
         chat_ref chat_id {};
         chat_ref from_chat_id {};
-        json::value message_ids {};
-        bool disable_notification {};
-        bool protect_content {};
-        bool remove_caption {};
+        json::array message_ids {};
+        std::optional<bool> disable_notification {};
+        std::optional<bool> protect_content {};
+        std::optional<bool> remove_caption {};
     };
 
     // Calls copyMessages through api::async_call(); callback receives telegram::error and the "result"
@@ -186,9 +186,9 @@ namespace ashprenger::telegram::generated {
         params.set("chat_id", chat_ref_value(args.chat_id));
         params.set("from_chat_id", chat_ref_value(args.from_chat_id));
         params.set("message_ids", args.message_ids);
-        if (args.disable_notification) params.set("disable_notification", true);
-        if (args.protect_content) params.set("protect_content", true);
-        if (args.remove_caption) params.set("remove_caption", true);
+        if (args.disable_notification) params.set("disable_notification", *args.disable_notification);
+        if (args.protect_content) params.set("protect_content", *args.protect_content);
+        if (args.remove_caption) params.set("remove_caption", *args.remove_caption);
         tg->async_call("copyMessages", std::move(params), std::move(callback));
     }
 
@@ -284,7 +284,7 @@ namespace ashprenger::telegram::generated {
     struct set_chat_permissions_args {
         chat_ref chat_id {};
         json::value permissions {};
-        bool use_independent_chat_permissions {};
+        std::optional<bool> use_independent_chat_permissions {};
     };
 
     // Calls setChatPermissions through api::async_call(); callback receives telegram::error and the "result"
@@ -294,7 +294,7 @@ namespace ashprenger::telegram::generated {
         json::object params;
         params.set("chat_id", chat_ref_value(args.chat_id));
         params.set("permissions", args.permissions);
-        if (args.use_independent_chat_permissions) params.set("use_independent_chat_permissions", true);
+        if (args.use_independent_chat_permissions) params.set("use_independent_chat_permissions", *args.use_independent_chat_permissions);
         tg->async_call("setChatPermissions", std::move(params), std::move(callback));
     }
 

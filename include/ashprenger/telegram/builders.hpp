@@ -109,13 +109,15 @@ namespace ashprenger::telegram::builders {
             return result;
         }
 
-        // A photo result by URL or file_id (thumbnail is shown in the list of inline results)
+        // A photo result by URL or file_id (thumbnail is shown in the list of inline results; when not given it
+        // defaults to photo_url, because Bot API requires thumbnail_url in InlineQueryResultPhoto)
         inline json::object photo(std::string id, std::string photo_url_or_file_id, std::string thumbnail_url = {},
             std::string title = {}, std::string description = {}) {
             json::object result;
             result.set("type", "photo").set("id", std::move(id));
+            if (thumbnail_url.empty()) thumbnail_url = photo_url_or_file_id;
             result.set("photo_url", std::move(photo_url_or_file_id));
-            if (!thumbnail_url.empty()) result.set("thumbnail_url", std::move(thumbnail_url));
+            result.set("thumbnail_url", std::move(thumbnail_url));
             if (!title.empty()) result.set("title", std::move(title));
             if (!description.empty()) result.set("description", std::move(description));
             return result;

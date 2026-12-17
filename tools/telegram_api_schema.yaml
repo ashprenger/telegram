@@ -54,7 +54,7 @@ methods:
   copyMessages:
     chat_id: chat_ref
     from_chat_id: chat_ref
-    message_ids: json
+    message_ids: json_array
     disable_notification: bool?
     protect_content: bool?
     remove_caption: bool?
