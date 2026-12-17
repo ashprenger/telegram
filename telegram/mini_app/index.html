@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <!--
+      Copyright (c) 2026 Alexander Shprenger <alexander@shprenger.com>
+      SPDX-License-Identifier: MIT
+
+      Demo frontend of the Telegram Mini App example (examples/telegram_mini_app.cpp). It uses the Telegram WebApp
+      bridge (telegram-web-app.js), sends X-Telegram-Init-Data with every API request and renders /api/me and
+      /api/feedback.
+    -->
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="author" content="Alexander Shprenger">
+    <title>Мини-приложение · ashprenger telegram</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="app">
+    <header class="hero">
+        <div class="badge">Telegram Mini App</div>
+        <h1>Демо-приложение</h1>
+        <p class="subtitle">Фронтенд работает внутри Telegram и общается с C++-сервером,
+            который проверяет подпись <code>initData</code> ключом бота.</p>
+    </header>
+
+    <!-- Profile: filled from GET /api/me after the server validates initData -->
+    <section class="card" id="user-card">
+        <h2>Профиль</h2>
+        <div id="user-loading" class="muted">Загружаем данные пользователя…</div>
+        <div id="user-error" class="error hidden"></div>
+        <dl id="user-info" class="info hidden">
+            <div><dt>Имя</dt><dd id="user-name">—</dd></div>
+            <div><dt>Username</dt><dd id="user-username">—</dd></div>
+            <div><dt>ID</dt><dd id="user-id">—</dd></div>
+            <div><dt>Язык</dt><dd id="user-language">—</dd></div>
+            <div><dt>start_param</dt><dd id="user-start-param">—</dd></div>
+        </dl>
+    </section>
+
+    <!-- Feedback form: POST /api/feedback and Telegram.WebApp.sendData -->
+    <section class="card">
+        <h2>Отзыв</h2>
+        <p class="muted">Форма отправляет JSON на <code>POST /api/feedback</code> с заголовком
+            <code>X-Telegram-Init-Data</code>. Сервер принимает данные только после проверки подписи.</p>
+        <form id="feedback-form" autocomplete="off">
+            <label class="field">
+                <span>Оценка</span>
+                <div class="rating" id="rating" role="radiogroup" aria-label="Оценка">
+                    <button type="button" class="star" data-value="1" aria-label="1">★</button>
+                    <button type="button" class="star" data-value="2" aria-label="2">★</button>
+                    <button type="button" class="star" data-value="3" aria-label="3">★</button>
+                    <button type="button" class="star" data-value="4" aria-label="4">★</button>
+                    <button type="button" class="star selected" data-value="5" aria-label="5">★</button>
+                </div>
+            </label>
+            <label class="field">
+                <span>Комментарий</span>
+                <textarea id="feedback-text" rows="4" maxlength="500"
+                          placeholder="Что понравилось, что улучшить?"></textarea>
+            </label>
+            <div class="actions">
+                <button type="submit" class="primary" id="send-button" disabled>Отправить отзыв</button>
+                <button type="button" class="secondary" id="send-data-button" disabled>
+                    Отправить web_app_data боту
+                </button>
+            </div>
+            <div id="feedback-status" class="status" aria-live="polite"></div>
+        </form>
+    </section>
+
+    <!-- List of saved feedback items (GET /api/feedback) -->
+    <section class="card">
+        <h2>Последние отзывы</h2>
+        <ul id="feedback-list" class="feedback-list">
+            <li class="muted">Пока пусто.</li>
+        </ul>
+    </section>
+
+    <footer class="footer">
+        <span>ashprenger::telegram · Mini App · © 2026 Alexander Shprenger</span>
+        <span id="env-note" class="muted"></span>
+    </footer>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

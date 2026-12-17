@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Alexander Shprenger <alexander@shprenger.com>
+# SPDX-License-Identifier: MIT
+
+@PACKAGE_INIT@
+
+# Boost is found by its own BoostConfig.cmake (the module FindBoost is gone from the new CMake)
+if (POLICY CMP0167)
+    cmake_policy(SET CMP0167 NEW)
+endif()
+
+include(CMakeFindDependencyMacro)
+
+# A dependency is looked up only for the components the user asked for, so a JSON-only user needs no Boost.
+# When no component is named, any of them may be linked, so the dependencies of all the installed ones are required.
+set(_ashprenger_requested_components ${ashprenger_FIND_COMPONENTS})
+if (NOT _ashprenger_requested_components)
+    set(_ashprenger_requested_components @ASHPRENGER_CONFIG_COMPONENTS@)
+endif()
+
+foreach(_ashprenger_component IN LISTS _ashprenger_requested_components)
+    if (_ashprenger_component STREQUAL "timed" OR _ashprenger_component STREQUAL "streams" OR _ashprenger_component STREQUAL "telegram")
+        if (NOT TARGET Boost::headers)
+            find_dependency(Boost)
+        endif()
+    endif()
+    if ((_ashprenger_component STREQUAL "streams" OR _ashprenger_component STREQUAL "telegram") AND NOT TARGET OpenSSL::SSL)
+        find_dependency(OpenSSL)
+    endif()
+    if (_ashprenger_component STREQUAL "telegram" AND NOT TARGET Threads::Threads)
+        find_dependency(Threads)
+    endif()
+endforeach()
+
+include("${CMAKE_CURRENT_LIST_DIR}/ashprengerTargets.cmake")
+
+# check_required_components() reads these: a component is found when its target is a part of the package
+foreach(_ashprenger_component containers json timed streams telegram)
+    if (TARGET ashprenger::${_ashprenger_component})
+        set(ashprenger_${_ashprenger_component}_FOUND TRUE)
+    endif()
+endforeach()
+
+# The old name of the containers target, kept for compatibility: ashprenger::ashprenger
+if (TARGET ashprenger::containers AND NOT TARGET ashprenger::ashprenger)
+    add_library(ashprenger::ashprenger ALIAS ashprenger::containers)
+endif()
+
+unset(_ashprenger_requested_components)
+unset(_ashprenger_component)
+
+check_required_components(ashprenger)

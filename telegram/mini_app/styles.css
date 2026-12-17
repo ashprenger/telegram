@@ -1,0 +1,275 @@
+/*
+ * Copyright (c) 2026 Alexander Shprenger <alexander@shprenger.com>
+ * SPDX-License-Identifier: MIT
+ *
+ * Styles of the Telegram Mini App demo (telegram/mini_app). Colors come from the Telegram WebApp
+ * theme variables with light-theme fallbacks, so the app follows the user's Telegram theme.
+ */
+:root {
+    /* Fallbacks used when Telegram.WebApp themeParams are not available */
+    --tg-bg: var(--tg-theme-bg-color, #ffffff);
+    --tg-text: var(--tg-theme-text-color, #101828);
+    --tg-hint: var(--tg-theme-hint-color, #667085);
+    --tg-button: var(--tg-theme-button-color, #2ea6ff);
+    --tg-button-text: var(--tg-theme-button-text-color, #ffffff);
+    --tg-secondary-bg: var(--tg-theme-secondary-bg-color, #f2f4f7);
+    --tg-link: var(--tg-theme-link-color, #0b6bcb);
+    --tg-destructive: var(--tg-theme-destructive-text-color, #d92d20);
+    --tg-section-bg: var(--tg-theme-section-bg-color, #ffffff);
+    --tg-section-header: var(--tg-theme-section-header-text-color, #667085);
+    --card-radius: 16px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--tg-secondary-bg);
+    color: var(--tg-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+}
+
+body {
+    min-height: 100vh;
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+/* Centered single-column layout that fits the Mini App viewport */
+.app {
+    max-width: 640px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.hero {
+    padding: 4px 4px 6px;
+}
+
+.badge {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--tg-button);
+    background: color-mix(in srgb, var(--tg-button) 12%, transparent);
+    border-radius: 999px;
+    padding: 4px 10px;
+    margin-bottom: 8px;
+}
+
+h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+}
+
+h2 {
+    margin: 0 0 10px;
+    font-size: 17px;
+    color: var(--tg-section-header);
+    font-weight: 600;
+}
+
+.subtitle, .muted {
+    color: var(--tg-hint);
+    margin: 0;
+    font-size: 14px;
+}
+
+code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.92em;
+    background: color-mix(in srgb, var(--tg-text) 8%, transparent);
+    padding: 1px 5px;
+    border-radius: 5px;
+}
+
+/* Content card wrapped around every section */
+.card {
+    background: var(--tg-section-bg);
+    border-radius: var(--card-radius);
+    padding: 16px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+}
+
+/* Profile key/value list */
+.info {
+    margin: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.info > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--tg-text) 8%, transparent);
+}
+
+.info > div:last-child {
+    border-bottom: none;
+}
+
+.info dt {
+    color: var(--tg-hint);
+    font-size: 14px;
+}
+
+.info dd {
+    margin: 0;
+    font-weight: 500;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.error {
+    color: var(--tg-destructive);
+    font-size: 14px;
+}
+
+.hidden {
+    display: none !important;
+}
+
+.field {
+    display: block;
+    margin-bottom: 14px;
+}
+
+.field > span {
+    display: block;
+    font-size: 13px;
+    color: var(--tg-hint);
+    margin-bottom: 6px;
+}
+
+.rating {
+    display: flex;
+    gap: 6px;
+}
+
+.star {
+    border: none;
+    background: var(--tg-secondary-bg);
+    color: var(--tg-hint);
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    font-size: 22px;
+    cursor: pointer;
+    transition: transform 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.star:active {
+    transform: scale(0.94);
+}
+
+.star.selected {
+    color: #f5b301;
+    background: color-mix(in srgb, #f5b301 16%, transparent);
+}
+
+textarea {
+    width: 100%;
+    resize: vertical;
+    border: 1px solid color-mix(in srgb, var(--tg-text) 14%, transparent);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font: inherit;
+    color: var(--tg-text);
+    background: var(--tg-bg);
+    outline: none;
+}
+
+textarea:focus {
+    border-color: var(--tg-button);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tg-button) 18%, transparent);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+button.primary, button.secondary {
+    border: none;
+    border-radius: 12px;
+    padding: 11px 16px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button.primary {
+    background: var(--tg-button);
+    color: var(--tg-button-text);
+}
+
+button.secondary {
+    background: var(--tg-secondary-bg);
+    color: var(--tg-text);
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.status {
+    margin-top: 10px;
+    font-size: 14px;
+    min-height: 20px;
+    color: var(--tg-hint);
+}
+
+.status.ok {
+    color: #12b76a;
+}
+
+.status.fail {
+    color: var(--tg-destructive);
+}
+
+.feedback-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.feedback-list li {
+    background: var(--tg-secondary-bg);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 14px;
+}
+
+.feedback-list .meta {
+    display: block;
+    color: var(--tg-hint);
+    font-size: 12px;
+    margin-bottom: 2px;
+}
+
+.footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px;
+    font-size: 12px;
+    color: var(--tg-hint);
+}

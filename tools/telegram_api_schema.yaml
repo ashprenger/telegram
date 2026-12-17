@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Alexander Shprenger <alexander@shprenger.com>
+# SPDX-License-Identifier: MIT
+#
+# Compact schema of Bot API methods for tools/generate_telegram_api.py. The script reads this file and writes
+# include/ashprenger/telegram/generated_methods.hpp (Args structs + async free functions calling api::async_call).
+# A field has the form "name: type" or "name: type?" (optional).
+# Types: string, int64, int, bool, double, chat_ref, string_list, json.
+methods:
+  sendPoll:
+    chat_id: chat_ref
+    question: string
+    options: string_list
+    is_anonymous: bool?
+    type: string?
+    allows_multiple_answers: bool?
+    correct_option_id: int64?
+    explanation: string?
+    explanation_parse_mode: string?
+    open_period: int?
+    close_date: int64?
+  sendLocation:
+    chat_id: chat_ref
+    latitude: double
+    longitude: double
+    horizontal_accuracy: double?
+    reply_to_message_id: int64?
+    disable_notification: bool?
+    protect_content: bool?
+  sendContact:
+    chat_id: chat_ref
+    phone_number: string
+    first_name: string
+    last_name: string?
+    vcard: string?
+    disable_notification: bool?
+  sendDice:
+    chat_id: chat_ref
+    emoji: string?
+    disable_notification: bool?
+  sendVenue:
+    chat_id: chat_ref
+    latitude: double
+    longitude: double
+    title: string
+    address: string
+    foursquare_id: string?
+    disable_notification: bool?
+  forwardMessage:
+    chat_id: chat_ref
+    from_chat_id: chat_ref
+    message_id: int64
+    disable_notification: bool?
+    protect_content: bool?
+  copyMessages:
+    chat_id: chat_ref
+    from_chat_id: chat_ref
+    message_ids: json
+    disable_notification: bool?
+    protect_content: bool?
+    remove_caption: bool?
+  setChatTitle:
+    chat_id: chat_ref
+    title: string
+  setChatDescription:
+    chat_id: chat_ref
+    description: string
+  getChatAdministrators:
+    chat_id: chat_ref
+  getChatMemberCount:
+    chat_id: chat_ref
+  leaveChat:
+    chat_id: chat_ref
+  exportChatInviteLink:
+    chat_id: chat_ref
+  setChatPermissions:
+    chat_id: chat_ref
+    permissions: json
+    use_independent_chat_permissions: bool?

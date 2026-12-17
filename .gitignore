@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Build directories
+build/
+build-*/
+cmake-build-*/
+
+# Object files
+*.o
+*.obj
+
+# IDE
+.idea/

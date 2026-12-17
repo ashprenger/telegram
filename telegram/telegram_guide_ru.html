@@ -1,0 +1,1960 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<!--
+  Copyright (c) 2026 Alexander Shprenger <alexander@shprenger.com>
+  SPDX-License-Identifier: MIT
+  Source of telegram/telegram_guide_ru.pdf (built with headless Chrome, see telegram/README.md).
+-->
+<meta charset="utf-8">
+<meta name="author" content="Alexander Shprenger">
+<title>ashprenger::telegram — руководство по созданию Telegram-ботов и Mini Apps на C++20</title>
+<style>
+    :root {
+        --accent: #229ed9;
+        --accent-dark: #147aa8;
+        --ink: #17202a;
+        --muted: #5b6775;
+        --line: #dbe3ea;
+        --soft: #f4f8fb;
+        --note: #fff8e6;
+        --note-line: #e8b84a;
+        --warn: #fdeeee;
+        --warn-line: #d9534f;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+        color: var(--ink);
+        font-size: 10.5pt;
+        line-height: 1.5;
+        background: #ffffff;
+    }
+    @page { size: A4; margin: 17mm 15mm 18mm; }
+    @media print {
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .page-break { break-before: page; page-break-before: always; }
+        h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+        pre, table, .callout { break-inside: avoid; page-break-inside: avoid; }
+        a { color: inherit; text-decoration: none; }
+    }
+    .cover {
+        min-height: 250mm;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 8mm 4mm 6mm;
+        border-top: 6px solid var(--accent);
+        border-bottom: 1.5px solid var(--line);
+    }
+    .cover .eyebrow {
+        display: inline-block;
+        font-size: 9pt;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+        color: var(--accent-dark);
+        font-weight: 700;
+        margin-bottom: 10mm;
+    }
+    .cover h1 {
+        font-size: 32pt;
+        line-height: 1.12;
+        letter-spacing: -0.02em;
+        margin: 0 0 6mm;
+    }
+    .cover h1 code { font-size: 28pt; background: none; padding: 0; color: var(--accent-dark); }
+    .cover .lead {
+        font-size: 14pt;
+        line-height: 1.45;
+        color: var(--muted);
+        max-width: 150mm;
+        margin: 0 0 8mm;
+    }
+    .cover .facts {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4mm;
+        margin-top: 10mm;
+    }
+    .cover .fact {
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 4mm;
+        padding: 4mm;
+    }
+    .cover .fact strong { display: block; font-size: 12pt; color: var(--accent-dark); margin-bottom: 1mm; }
+    .cover .fact span { color: var(--muted); font-size: 9.5pt; }
+    .cover .meta { color: var(--muted); font-size: 9.5pt; border-top: 1px solid var(--line); padding-top: 4mm; }
+    h2 {
+        font-size: 19pt;
+        line-height: 1.2;
+        margin: 0 0 4mm;
+        padding-bottom: 2.5mm;
+        border-bottom: 1.5px solid var(--line);
+        letter-spacing: -0.01em;
+    }
+    h2 .num { color: var(--accent); margin-right: 2mm; }
+    h3 { font-size: 13.5pt; margin: 7mm 0 2.5mm; color: #114b66; }
+    h4 { font-size: 11pt; margin: 5mm 0 2mm; }
+    p { margin: 0 0 3.2mm; }
+    ul, ol { margin: 0 0 3.5mm; padding-left: 6mm; }
+    li { margin-bottom: 1.2mm; }
+    code {
+        font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+        font-size: 0.9em;
+        background: #eef3f7;
+        padding: 0.4mm 1.2mm;
+        border-radius: 1.2mm;
+    }
+    pre {
+        margin: 2.5mm 0 4.5mm;
+        padding: 3.5mm 4mm;
+        background: #0f1b26;
+        color: #e6edf3;
+        border-radius: 2.5mm;
+        font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+        font-size: 8.3pt;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+    pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
+    pre .c { color: #8ba3b5; }
+    pre .k { color: #8fd3ff; }
+    pre .s { color: #b8e994; }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 2.5mm 0 5mm;
+        font-size: 9.3pt;
+    }
+    th, td {
+        border: 1px solid var(--line);
+        padding: 2mm 2.5mm;
+        text-align: left;
+        vertical-align: top;
+    }
+    th { background: var(--soft); font-weight: 700; color: #1c3f55; }
+    td code { font-size: 0.88em; }
+    .callout {
+        border-left: 3px solid var(--accent);
+        background: var(--soft);
+        border-radius: 0 2.5mm 2.5mm 0;
+        padding: 3mm 4mm;
+        margin: 3mm 0 4.5mm;
+        font-size: 9.8pt;
+    }
+    .callout.note { background: var(--note); border-left-color: var(--note-line); }
+    .callout.warn { background: var(--warn); border-left-color: var(--warn-line); }
+    .callout strong { color: #10374b; }
+    .toc {
+        columns: 2;
+        column-gap: 10mm;
+        margin-top: 4mm;
+    }
+    .toc a {
+        display: block;
+        color: var(--ink);
+        text-decoration: none;
+        padding: 1.3mm 0;
+        border-bottom: 1px dotted var(--line);
+        font-size: 10pt;
+    }
+    .toc a span { color: var(--accent-dark); font-weight: 700; margin-right: 1.5mm; }
+    .chapter { margin-bottom: 6mm; }
+    .lead-small { color: var(--muted); font-size: 10pt; margin-bottom: 5mm; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+    .badge {
+        display: inline-block;
+        font-size: 8pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .08em;
+        color: var(--accent-dark);
+        background: #e4f4fb;
+        border-radius: 99px;
+        padding: 0.8mm 2.5mm;
+        margin-bottom: 2mm;
+    }
+    .checklist li::marker { color: var(--accent-dark); }
+    .footer-note { color: var(--muted); font-size: 8.5pt; margin-top: 6mm; border-top: 1px solid var(--line); padding-top: 2.5mm; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+    <div>
+        <div class="eyebrow">Документация библиотеки · версия 0.1.0</div>
+        <h1>Telegram-боты и<br>Mini Apps на <code>C++20</code></h1>
+        <p class="lead">Асинхронная библиотека <strong>ashprenger::telegram</strong> на Boost.Asio: Bot API, обработка
+            обновлений, long polling, webhook, клавиатуры, загрузка файлов и полноценная поддержка Telegram Mini Apps
+            с проверкой <code>initData</code>.</p>
+        <div class="facts">
+            <div class="fact"><strong>C++20</strong><span>header-only, без сторонней сборки библиотеки</span></div>
+            <div class="fact"><strong>Boost.Asio</strong><span>async_* в стиле Asio, strand на каждый объект</span></div>
+            <div class="fact"><strong>Mini Apps</strong><span>HMAC-SHA256, Ed25519, web_app-кнопки и backend</span></div>
+        </div>
+    </div>
+    <div class="meta">
+        Автор: Alexander Shprenger &lt;alexander@shprenger.com&gt; · Лицензия MIT<br>
+        Подробное руководство с примерами кода, тестами и описанием примера мини-приложения из каталога
+        <code>telegram/</code>.
+    </div>
+</section>
+
+<div class="page-break"></div>
+
+<h2>Содержание</h2>
+<nav class="toc">
+    <a href="#s1"><span>1.</span> Введение и возможности</a>
+    <a href="#s2"><span>2.</span> Требования, сборка и подключение</a>
+    <a href="#s3"><span>3.</span> Быстрый старт: первый бот</a>
+    <a href="#s4"><span>4.</span> Архитектура и асинхронная модель</a>
+    <a href="#s5"><span>5.</span> API-клиент и его настройка</a>
+    <a href="#s6"><span>6.</span> Сообщения и форматирование</a>
+    <a href="#s7"><span>7.</span> Клавиатуры и кнопки</a>
+    <a href="#s8"><span>8.</span> Диспетчер обновлений</a>
+    <a href="#s9"><span>9.</span> Long polling</a>
+    <a href="#s10"><span>10.</span> Webhook и HTTP-сервер</a>
+    <a href="#s11"><span>11.</span> Файлы и вложения</a>
+    <a href="#s12"><span>12.</span> Типы данных и команды</a>
+    <a href="#s13"><span>13.</span> Telegram Mini Apps</a>
+    <a href="#s14"><span>14.</span> Ошибки и надёжность</a>
+    <a href="#s15"><span>15.</span> Тесты и проверка примеров</a>
+    <a href="#s16"><span>16.</span> Примеры в репозитории</a>
+    <a href="#s17"><span>17.</span> Справочник API</a>
+    <a href="#s18"><span>18.</span> Частые вопросы и ограничения</a>
+    <a href="#s19"><span>19.</span> Упрощённый слой API: обзор</a>
+    <a href="#s20"><span>20.</span> Хелперы контекста, билдеры и send_options</a>
+    <a href="#s21"><span>21.</span> Args-структуры, новые методы и генератор</a>
+    <a href="#s22"><span>22.</span> Файлы: file_source, загрузка и скачивание</a>
+    <a href="#s23"><span>23.</span> Роутер: слушатели, фильтры, middleware</a>
+    <a href="#s24"><span>24.</span> Команды, меню и lifecycle</a>
+    <a href="#s25"><span>25.</span> Mini App HTTP: guard, CORS, статика</a>
+    <a href="#s26"><span>26.</span> Корутины awaitable и sync-адаптер</a>
+    <a href="#s27"><span>27.</span> Диалоги, l10n, кэш и mock Bot API</a>
+    <a href="#s28"><span>28.</span> Тесты и примеры нового слоя</a>
+</nav>
+
+<div class="footer-note">Все примеры кода в руководстве компилируются в составе проекта (каталоги <code>examples/</code> и
+    <code>tests/</code>). Проверка выполняется без сети: примеры имеют режим <code>--demo</code>, тесты поднимают
+    локальный mock-сервер Bot API на loopback-интерфейсе.</div>
+
+<section class="chapter page-break" id="s1">
+<h2><span class="num">1.</span> Введение и возможности</h2>
+<p>Компонент <code>ashprenger::telegram</code> — часть header-only библиотеки <code>ashprenger</code>. Он построен
+    поверх её же компонентов <code>ashprenger::json</code> (собственный JSON-парсер и DOM) и
+    <code>ashprenger::streams</code> (асинхронный TCP/TLS-поток на Boost.Asio и OpenSSL). Библиотека не требует
+    собирать отдельный бинарный модуль: достаточно подключить заголовки и CMake-цель <code>ashprenger::telegram</code>.</p>
+
+<h3>Что умеет библиотека</h3>
+<ul class="checklist">
+    <li><strong>Bot API клиент</strong> (<code>telegram::api</code>): типизированные методы
+        <code>send_message</code>, <code>edit_message_text</code>, <code>send_photo</code>, <code>get_updates</code>,
+        <code>set_webhook</code>, <code>answer_callback_query</code>, <code>answer_inline_query</code>,
+        <code>answer_web_app_query</code>, <code>get_file</code> и универсальные <code>async_call</code> /
+        <code>async_call_multipart</code> для любого метода Bot API.</li>
+    <li><strong>HTTP/HTTPS транспорт</strong> (<code>telegram::http_client</code>): HTTP/1.1 поверх
+        <code>streams::tcp_stream</code>, проверка TLS-сертификатов, пул keep-alive-соединений (long polling не
+        блокирует отправку сообщений), <code>Content-Length</code>, <code>chunked</code>, ответы до EOF, таймауты.</li>
+    <li><strong>Диспетчер обновлений</strong> (<code>telegram::bot</code>): команды с аргументами, текст, сообщения,
+        callback-запросы, inline-запросы, <code>web_app_data</code>, chosen inline result, pre-checkout, глобальный
+        <code>on_update</code>, перехват ошибок обработчиков.</li>
+    <li><strong>Long polling</strong> с автоматическим сдвигом <code>offset</code>, экспоненциальной задержкой при
+        сетевых ошибках и остановкой при неверном токене (401/404).</li>
+    <li><strong>Webhook-режим</strong>: встроенный асинхронный <code>http_server</code>, проверка секретного токена
+        <code>X-Telegram-Bot-Api-Secret-Token</code>, разбор и маршрутизация обновлений.</li>
+    <li><strong>Клавиатуры</strong>: inline-кнопки, reply-клавиатура, ForceReply, удаление клавиатуры, кнопки
+        <code>web_app</code>, кнопки меню чата/бота (<code>menu_button_web_app</code>).</li>
+    <li><strong>Telegram Mini Apps</strong>: разбор и проверка <code>initData</code> с ключом бота (HMAC-SHA256,
+        сравнение за постоянное время), проверка сторонней подписи Ed25519, <code>WebAppInfo</code>-кнопки,
+        <code>web_app_data</code>, <code>answerWebAppQuery</code>, готовый HTTP-сервер для backend и статики
+        мини-приложения.</li>
+    <li><strong>Примеры и тесты</strong>: три примера (эхо-бот на long polling, webhook-бот, Mini App backend +
+        фронтенд) с офлайн-режимом <code>--demo</code> и набор юнит-/интеграционных тестов на loopback.</li>
+</ul>
+
+<h3>Модель асинхронности</h3>
+<p>Все сетевые операции — асинхронные, в стиле Boost.Asio: методы начинаются с <code>async_</code>, принимают
+    <code>shared_ptr</code> и callback, а сам объект создаётся фабрикой <code>create(executor, ...)</code>. Каждый
+    объект (<code>http_client</code>, <code>api</code>, <code>http_server</code>, <code>bot</code>,
+    <code>streams::tcp_stream</code>) работает на собственной <em>strand</em>, поэтому <code>io_context</code> можно
+    запускать в нескольких потоках без дополнительных мьютексов. Callback никогда не вызывается синхронно из метода,
+    который начал операцию.</p>
+<div class="callout"><strong>Важно.</strong> Обработчики <code>bot</code>, callback'и <code>api</code> и
+    <code>http_client</code> выполняются последовательно на strand соответствующего объекта. Если внутри обработчика
+    нужно выполнить тяжёлую синхронную работу (БД, файлы), вынесите её в отдельный пул потоков или другой
+    <code>io_context</code>, иначе будут задержаны остальные обновления.</div>
+</section>
+
+<section class="chapter page-break" id="s2">
+<h2><span class="num">2.</span> Требования, сборка и подключение</h2>
+<h3>Требования</h3>
+<ul>
+    <li>Компилятор с поддержкой <strong>C++20</strong> (AppleClang 15+, Clang 16+, GCC 12+, MSVC 2022+).</li>
+    <li><strong>Boost.Asio</strong> (заголовочная часть; проверено на Boost 1.90).</li>
+    <li><strong>OpenSSL 3.x</strong> — TLS для Bot API и HMAC/SHA/Ed25519 для Mini Apps.</li>
+    <li>CMake 3.21+ (опционально; библиотека header-only и подключается просто добавлением <code>include/</code>).</li>
+</ul>
+
+<h3>Сборка в составе репозитория</h3>
+<pre><code>cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+# только Telegram-компонент и его примеры:
+cmake --build build --target telegram_test example_telegram_echo_bot \
+    example_telegram_webhook_bot example_telegram_mini_app</code></pre>
+<p>Компонент включается опцией <code>ASHPRENGER_BUILD_TELEGRAM</code> (по умолчанию <code>ON</code>). Он требует
+    включённого <code>ASHPRENGER_BUILD_STREAMS</code>; при <code>-DASHPRENGER_BUILD_STREAMS=OFF</code> цель
+    <code>ashprenger::telegram</code> пропускается с сообщением в выводе CMake. JSON-only сборка (без Boost и OpenSSL)
+    продолжает работать без этого компонента.</p>
+
+<h3>Подключение в своём проекте</h3>
+<p>После <code>cmake --install build --prefix ~/.local</code>:</p>
+<pre><code>cmake_minimum_required(VERSION 3.21)
+project(my_bot LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(ashprenger 0.1 CONFIG REQUIRED COMPONENTS telegram)
+add_executable(my_bot main.cpp)
+target_link_libraries(my_bot PRIVATE ashprenger::telegram)</code></pre>
+<p>Цель <code>ashprenger::telegram</code> транзитивно подключает <code>ashprenger::json</code>,
+    <code>ashprenger::streams</code>, <code>Boost::headers</code> и <code>OpenSSL::Crypto</code> (OpenSSL::SSL и
+    системные библиотеки приходят через <code>streams</code>). Если CMake не используется, скопируйте каталоги
+    <code>include/ashprenger/</code> (все или только <code>telegram/</code>, <code>json/</code>, <code>streams/</code>,
+    <code>containers/unordered_map.hpp</code>) и подключите заголовок:</p>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+using namespace ashprenger::telegram;</code></pre>
+
+<div class="callout note"><strong>Проверка окружения.</strong> Для HTTPS к <code>api.telegram.org</code>
+    используется системное хранилище корневых сертификатов (keychain macOS, ROOT Windows, каталоги OpenSSL в Linux).
+    В корпоративной сети можно задать <code>api_options::tls.ca_file</code> или прокси-настройки TLS.</div>
+</section>
+
+<section class="chapter page-break" id="s3">
+<h2><span class="num">3.</span> Быстрый старт: первый бот</h2>
+<p>Токен бота получается у <strong>@BotFather</strong> командой <code>/newbot</code>. Ниже — минимальный рабочий бот:
+    отвечает на <code>/start</code>, <code>/ping</code> и повторяет любой текст.</p>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+#include &lt;cstdlib&gt;
+#include &lt;iostream&gt;
+
+namespace asio = boost::asio;
+using namespace ashprenger::telegram;
+
+int main() {
+    const char* token = std::getenv("TELEGRAM_BOT_TOKEN");
+    if (!token) {
+        std::cerr &lt;&lt; "TELEGRAM_BOT_TOKEN is not set\n";
+        return 1;
+    }
+
+    asio::io_context io;
+    auto my_bot = bot::create(io.get_executor(), token);
+
+    my_bot-&gt;on_command("start", [](const message_context&amp; ctx,
+                                const std::vector&lt;std::string&gt;&amp; args) {
+        send_options options;
+        options.parse_mode = parse_modes::html;
+        ctx.reply("Привет, &lt;b&gt;" +
+                  (ctx.msg.from ? ctx.msg.from-&gt;first_name : "друг") + "&lt;/b&gt;!", options);
+        (void) args;
+    });
+    my_bot-&gt;on_command("ping", [](const message_context&amp; ctx,
+                                const std::vector&lt;std::string&gt;&amp;) {
+        ctx.reply("pong");
+    });
+    my_bot-&gt;on_text([](const message_context&amp; ctx) {
+        ctx.reply("Эхо: " + ctx.msg.text.value_or(""));
+    });
+    my_bot-&gt;on_polling_error([](const error&amp; err) {
+        std::cerr &lt;&lt; "polling error: " &lt;&lt; err.message() &lt;&lt; '\n';
+    });
+
+    my_bot-&gt;start_polling();   // timeout 30 с, offset сдвигается автоматически
+    std::cout &lt;&lt; "bot is running\n";
+    io.run();
+}</code></pre>
+<p>Запуск:</p>
+<pre><code>export TELEGRAM_BOT_TOKEN="123456789:AA...ваш_токен"
+./my_bot</code></pre>
+<div class="callout"><strong>Что происходит внутри.</strong> <code>bot::create</code> создаёт <code>api</code> и его
+    HTTP-клиент; <code>start_polling()</code> отправляет <code>getUpdates</code> с таймаутом 30 с, разбирает
+    <code>Update</code>, передаёт их обработчикам на strand бота и запрашивает следующий пакет с
+    <code>offset = последний update_id + 1</code>. Все сообщения отправляются асинхронно через Bot API.</div>
+</section>
+
+<section class="chapter page-break" id="s4">
+<h2><span class="num">4.</span> Архитектура и асинхронная модель</h2>
+<h3>Состав компонента</h3>
+<table>
+    <tr><th>Заголовок</th><th>Назначение</th></tr>
+    <tr><td><code>telegram/error.hpp</code></td><td><code>telegram::error</code>, перечисление <code>errc</code>,
+        категория ошибок Boost.System.</td></tr>
+    <tr><td><code>telegram/types.hpp</code></td><td><code>user</code>, <code>chat</code>, <code>message</code>,
+        <code>callback_query</code>, <code>inline_query</code>, <code>chosen_inline_result</code>,
+        <code>pre_checkout_query</code>, <code>web_app_data</code>, <code>update</code>, <code>file</code>,
+        <code>parse_command</code>.</td></tr>
+    <tr><td><code>telegram/keyboard.hpp</code></td><td><code>web_app_info</code>,
+        <code>inline_keyboard_button</code>, <code>inline_keyboard_markup</code>, <code>keyboard_button</code>,
+        <code>reply_keyboard_markup</code>, <code>reply_keyboard_remove</code>, <code>force_reply</code>,
+        <code>menu_button_web_app</code>, <code>menu_button_commands</code>, <code>menu_button_default</code>.</td></tr>
+    <tr><td><code>telegram/crypto.hpp</code></td><td>HMAC-SHA256, SHA-256, hex, base64url, сравнение за постоянное
+        время, проверка Ed25519 (OpenSSL).</td></tr>
+    <tr><td><code>telegram/mini_app.hpp</code></td><td><code>mini_app::init_data</code>,
+        <code>validate_init_data</code>, <code>verify_init_data_signature</code>, <code>form_decode</code>,
+        <code>form_encode</code>, коды ошибок Mini App.</td></tr>
+    <tr><td><code>telegram/http_client.hpp</code></td><td>Асинхронный HTTP/1.1-клиент поверх
+        <code>streams::tcp_stream</code> (HTTP и HTTPS).</td></tr>
+    <tr><td><code>telegram/api.hpp</code></td><td>Клиент Bot API: <code>api::create</code>, типизированные методы,
+        <code>async_call</code>, multipart-загрузка.</td></tr>
+    <tr><td><code>telegram/http_server.hpp</code></td><td>Асинхронный HTTP/1.1-сервер: маршруты, статика,
+        разбор запросов.</td></tr>
+    <tr><td><code>telegram/bot.hpp</code></td><td>Диспетчер обновлений, long polling, привязка webhook.</td></tr>
+</table>
+
+<h3>Жизненный цикл объекта и потоки</h3>
+<ul>
+    <li><code>tcp_stream::create(executor, host, port, mode, tls_options)</code> создаёт поток со своей strand;
+        <code>http_client::create(executor, options)</code> — клиент с пулом keep-alive-соединений;
+        <code>api::create(executor, token, options)</code> — клиент Bot API;
+        <code>bot::create(executor, token, options)</code> — бот с диспетчером.</li>
+    <li><code>actor</code>-объекты хранят себя через <code>shared_ptr</code> на время операций: клиент жив, пока
+        выполняется запрос, сервер — пока работает accept-цикл, бот — пока зарегистрированы обработчики в очереди
+        strand. Вызывать методы можно из любого потока.</li>
+    <li>Пул соединений <code>http_client</code> по умолчанию содержит до 8 соединений: длинный
+        <code>getUpdates</code> занимает одно соединение, а <code>sendMessage</code> из обработчика проходит по
+        другому и не ждёт окончания long polling.</li>
+    <li>В <code>http_server</code> все обработчики маршрутов, чтение запроса и запись ответа выполняются на одной
+        strand; <code>respond()</code> можно вызвать позже (например, из таймера или callback'а API) — ответ
+        будет отправлен на той же strand, повторный вызов игнорируется.</li>
+</ul>
+
+<h3>Формат ошибок</h3>
+<pre><code>struct error {
+    boost::system::error_code code;   // транспорт, TLS или errc библиотеки
+    int api_code = 0;                 // error_code Telegram при errc::api_error
+    std::string description;          // описание ошибки
+    json::value parameters;           // parameters ответа Bot API
+    bool ok() const;
+    std::string message() const;
+    std::optional&lt;int&gt; retry_after() const;
+    std::optional&lt;std::int64_t&gt; migrate_to_chat_id() const;
+};</code></pre>
+<div class="callout note"><strong>Пример разбора.</strong>
+<pre><code>client-&gt;send_message(chat_id, "текст", [](const error&amp; err, const message&amp; msg) {
+    if (err) {
+        if (err.code == make_error_code(errc::api_error) &amp;&amp; err.api_code == 429) {
+            int wait = err.retry_after().value_or(1);
+            // повторить через wait секунд
+        } else if (err.api_code == 400 &amp;&amp; err.migrate_to_chat_id()) {
+            // чат стал супергруппой: новый chat_id = *err.migrate_to_chat_id()
+        } else {
+            std::cerr &lt;&lt; "sendMessage: " &lt;&lt; err.message() &lt;&lt; '\n';
+        }
+        return;
+    }
+    // ...
+});</code></pre></div>
+</section>
+
+<section class="chapter page-break" id="s5">
+<h2><span class="num">5.</span> API-клиент и его настройка</h2>
+<p>Клиент Bot API создаётся отдельно, если нужны прямые вызовы без диспетчера:</p>
+<pre><code>api_options options;
+options.base_url = "https://api.telegram.org";   // или "http://127.0.0.1:8081" — локальный Bot API сервер
+options.connect_timeout = std::chrono::seconds(15);
+options.request_timeout = std::chrono::seconds(60);
+options.polling_grace    = std::chrono::seconds(15);
+options.max_connections  = 8;
+options.keep_alive       = true;
+// TLS: проверка сертификата включена по умолчанию
+options.tls.expected_host = "api.telegram.org"; // нужно, если base_url задан IP-адресом
+
+auto client = api::create(io.get_executor(), token, options);
+client-&gt;get_me([](const error&amp; err, const user&amp; me) {
+    if (err) { std::cerr &lt;&lt; err.message() &lt;&lt; '\n'; return; }
+    std::cout &lt;&lt; "bot: @" &lt;&lt; me.username.value_or("?") &lt;&lt; '\n';
+});</code></pre>
+
+<table>
+    <tr><th>Поле <code>api_options</code></th><th>По умолчанию</th><th>Назначение</th></tr>
+    <tr><td><code>base_url</code></td><td><code>https://api.telegram.org</code></td><td>Схема <code>http</code> или
+        <code>https</code>, хост, порт, необязательный префикс пути. Подходит для локального Bot API сервера,
+        reverse-proxy и тестового mock-сервера.</td></tr>
+    <tr><td><code>tls</code></td><td>системные корни, проверка включена</td><td><code>streams::tls_options</code>:
+        <code>ca_file</code>, <code>verify</code>, <code>min_version</code>, закрепление ключа и т. д.</td></tr>
+    <tr><td><code>connect_timeout</code></td><td>15 с</td><td>TCP-подключение и TLS-handshake.</td></tr>
+    <tr><td><code>request_timeout</code></td><td>60 с</td><td>Обычный запрос (не long polling).</td></tr>
+    <tr><td><code>polling_grace</code></td><td>15 с</td><td>Добавляется к таймауту <code>getUpdates</code>.</td></tr>
+    <tr><td><code>max_connections</code></td><td>8</td><td>Размер пула keep-alive-соединений.</td></tr>
+    <tr><td><code>keep_alive</code></td><td><code>true</code></td><td>Переиспользование соединений.</td></tr>
+    <tr><td><code>max_response_size</code></td><td>64 МиБ</td><td>Ограничение размера тела ответа.</td></tr>
+</table>
+
+<h3>Универсальный вызов</h3>
+<p>Любой метод Bot API доступен без отдельной обёртки:</p>
+<pre><code>json::object params;
+params.set("chat_id", 42).set("text", "Текст");
+client-&gt;async_call("sendMessage", params,
+    [](const error&amp; err, const json::value&amp; result) {
+        if (!err) std::cout &lt;&lt; result.at("message_id").as_int() &lt;&lt; '\n';
+    });
+
+// свой лимит времени на запрос:
+client-&gt;async_call("getMe", {}, std::chrono::seconds(5), callback);</code></pre>
+<p>Результат callback — значение поля <code>result</code> ответа Bot API. Если <code>ok: false</code>, в callback
+    приходит <code>error</code> с категорией <code>errc::api_error</code>, <code>api_code</code>,
+    <code>description</code> и <code>parameters</code>.</p>
+
+<h3>Типизированные методы</h3>
+<table>
+    <tr><th>Метод</th><th>Результат callback</th></tr>
+    <tr><td><code>get_me(cb)</code></td><td><code>user</code></td></tr>
+    <tr><td><code>get_updates(get_updates_options, cb)</code><br><code>get_updates(offset, timeout_seconds, cb)</code></td>
+        <td><code>std::vector&lt;update&gt;</code></td></tr>
+    <tr><td><code>send_message(chat_id, text, send_options = {}, cb = {})</code></td><td><code>message</code></td></tr>
+    <tr><td><code>edit_message_text(chat_id, message_id, text, send_options = {}, cb = {})</code></td>
+        <td><code>json::value</code></td></tr>
+    <tr><td><code>delete_message</code>, <code>send_chat_action</code></td><td><code>bool</code></td></tr>
+    <tr><td><code>send_photo</code>, <code>send_document</code> (file_id / URL)</td><td><code>message</code></td></tr>
+    <tr><td><code>send_photo_upload</code>, <code>send_document_upload</code> (байты файла)</td><td><code>message</code></td></tr>
+    <tr><td><code>answer_callback_query(query_id, text, show_alert, url, cache_time, cb)</code></td><td><code>bool</code></td></tr>
+    <tr><td><code>answer_inline_query(query_id, results, cache_time, is_personal, next_offset, cb)</code></td>
+        <td><code>json::value</code></td></tr>
+    <tr><td><code>answer_web_app_query(query_id, result, cb)</code></td><td><code>std::string inline_message_id</code></td></tr>
+    <tr><td><code>set_webhook</code>, <code>delete_webhook</code>, <code>set_chat_menu_button</code></td>
+        <td><code>bool</code></td></tr>
+    <tr><td><code>get_file(file_id, cb)</code></td><td><code>file</code></td></tr>
+</table>
+<div class="callout note"><strong>chat_id.</strong> Идентификатор чата передаётся как <code>std::int64_t</code>
+    (число в JSON) или <code>std::string_view</code> (например, <code>"@my_channel"</code> — строка в JSON).
+    Оба варианта имеют перегрузки для <code>send_message</code>, <code>send_photo</code>,
+    <code>send_document</code> и <code>edit_message_text</code>.</div>
+</section>
+
+<section class="chapter page-break" id="s6">
+<h2><span class="num">6.</span> Сообщения и форматирование</h2>
+<h3>Параметры отправки <code>send_options</code></h3>
+<table>
+    <tr><th>Поле</th><th>Назначение</th></tr>
+    <tr><td><code>parse_mode</code></td><td><code>parse_modes::html</code>, <code>parse_modes::markdown</code>,
+        <code>parse_modes::markdown_v2</code> или своя строка.</td></tr>
+    <tr><td><code>disable_notification</code></td><td>Тихая отправка без звука.</td></tr>
+    <tr><td><code>protect_content</code></td><td>Запрет пересылки/сохранения содержимого.</td></tr>
+    <tr><td><code>disable_web_page_preview</code></td><td>Отключить превью ссылок (в новых API — через
+        <code>link_preview_options</code> в <code>extra</code>).</td></tr>
+    <tr><td><code>reply_to_message_id</code></td><td>Ответ на сообщение.</td></tr>
+    <tr><td><code>allow_sending_without_reply</code></td><td>Отправить, даже если исходное сообщение удалено.</td></tr>
+    <tr><td><code>message_thread_id</code></td><td>Тема форума в супергруппе.</td></tr>
+    <tr><td><code>reply_markup</code></td><td><code>json::value</code> из <code>markup_json(keyboard)</code> или
+        произвольный JSON.</td></tr>
+    <tr><td><code>extra</code></td><td>Любые дополнительные параметры метода; добавляются последними и могут
+        переопределить остальные поля.</td></tr>
+</table>
+
+<pre><code>send_options options;
+options.parse_mode = parse_modes::html;
+options.disable_notification = true;
+options.reply_to_message_id = ctx.msg.message_id;
+options.extra.set("link_preview_options", json::object{{"is_disabled", true}});
+ctx.reply("Строка &lt;b&gt;жирная&lt;/b&gt;, &lt;i&gt;курсив&lt;/i&gt;, &lt;code&gt;код&lt;/code&gt;", options);</code></pre>
+
+<h3>Правка и удаление</h3>
+<pre><code>client-&gt;edit_message_text(chat_id, message_id, "Новый текст",
+    send_options{.parse_mode = parse_modes::html},
+    [](const error&amp; err, const json::value&amp;) {
+        if (err) std::cerr &lt;&lt; err.message() &lt;&lt; '\n';
+    });
+
+client-&gt;delete_message(chat_id, message_id, [](const error&amp; err, bool ok) {
+    if (err) std::cerr &lt;&lt; err.message() &lt;&lt; '\n';
+});</code></pre>
+<p>В <code>edit_message_text</code> из <code>send_options</code> применяются <code>parse_mode</code>,
+    <code>disable_web_page_preview</code>, <code>reply_markup</code> и <code>extra</code>; параметры ответа на
+    сообщение и уведомлений игнорируются.</p>
+
+<h3>Действия в чате</h3>
+<pre><code>client-&gt;send_chat_action(chat_id, "typing", [](const error&amp;, bool) {});</code></pre>
+</section>
+
+<section class="chapter page-break" id="s7">
+<h2><span class="num">7.</span> Клавиатуры и кнопки</h2>
+<h3>Inline-клавиатура</h3>
+<pre><code>inline_keyboard_markup keyboard;
+keyboard.add_row({
+    inline_keyboard_button::callback("👍 Нравится", "like"),
+    inline_keyboard_button::link("Документация", "https://core.telegram.org/bots/api")
+});
+keyboard.add_row({
+    inline_keyboard_button::mini_app("Открыть Mini App", "https://example.org/app")
+});
+
+send_options options;
+options.reply_markup = markup_json(keyboard);   // или keyboard.to_json()
+ctx.reply("Выберите действие:", options);</code></pre>
+<p>Кнопка <code>inline_keyboard_button</code> поддерживает поля <code>text</code>, <code>url</code>,
+    <code>callback_data</code>, <code>switch_inline_query</code>,
+    <code>switch_inline_query_current_chat</code>, <code>switch_inline_query_chosen_chat</code>,
+    <code>copy_text</code>, <code>web_app</code>, <code>login_url</code>, <code>pay</code>. Фабрики:
+    <code>::callback(text, data)</code>, <code>::link(text, url)</code>, <code>::mini_app(text, url)</code>.</p>
+
+<h3>Reply-клавиатура</h3>
+<pre><code>reply_keyboard_markup keyboard;
+keyboard.one_time_keyboard = true;
+keyboard.input_field_placeholder = "Выберите пункт";
+keyboard.add_row({
+    keyboard_button::contact("📱 Телефон"),
+    keyboard_button::location("📍 Геолокация")
+});
+keyboard.add_row({
+    keyboard_button::mini_app("🚀 Открыть Mini App", "https://example.org/app"),
+    keyboard_button::text_button("Обычная кнопка")
+});
+
+send_options options;
+options.reply_markup = markup_json(keyboard);
+ctx.reply("Клавиатура обновлена.", options);
+
+// убрать клавиатуру:
+send_options remove_options;
+remove_options.reply_markup = markup_json(reply_keyboard_remove{});
+ctx.reply("Клавиатура убрана.", remove_options);
+
+// запросить ответ на сообщение:
+send_options force_options;
+force_options.reply_markup = markup_json(force_reply{.input_field_placeholder = "Ваш ответ"});
+ctx.reply("Напишите ответ:", force_options);</code></pre>
+<p>Флаги <code>reply_keyboard_markup</code>: <code>resize_keyboard</code> (по умолчанию <code>true</code>),
+    <code>one_time_keyboard</code>, <code>is_persistent</code>, <code>selective</code>,
+    <code>input_field_placeholder</code>. Кнопки: <code>keyboard_button::text_button</code>,
+    <code>::mini_app</code>, <code>::contact</code>, <code>::location</code>, а также поле
+    <code>request_poll</code>.</p>
+
+<h3>Кнопка меню чата и бота</h3>
+<pre><code>client-&gt;set_chat_menu_button(
+    menu_button_web_app{"Открыть приложение", {"https://example.org/app"}}.to_json(),
+    [](const error&amp; err, bool ok) {
+        if (err) std::cerr &lt;&lt; "setChatMenuButton: " &lt;&lt; err.message() &lt;&lt; '\n';
+    });
+// для конкретного чата:
+client-&gt;set_chat_menu_button(chat_id,
+    menu_button_web_app{"Открыть", {"https://example.org/app"}}.to_json());</code></pre>
+<p>Также есть <code>menu_button_commands{}</code> и <code>menu_button_default{}</code>. Нажатие
+    <code>keyboard_button::mini_app</code> открывает Mini App и при <code>Telegram.WebApp.sendData(...)</code>
+    присылает боту сообщение с <code>message.web_app_data</code>.</p>
+</section>
+
+<section class="chapter page-break" id="s8">
+<h2><span class="num">8.</span> Диспетчер обновлений</h2>
+<p><code>bot</code> маршрутизирует <code>update</code> по зарегистрированным обработчикам. Регистрируйте их до
+    запуска polling/webhook.</p>
+<table>
+    <tr><th>Метод</th><th>Когда вызывается</th></tr>
+    <tr><td><code>on_command("start", h)</code></td><td>Команда <code>/start</code> (регистр не важен). В handler
+        передаются <code>message_context</code> и <code>std::vector&lt;std::string&gt; args</code>. Аргументы
+        разбиваются по пробелам, кавычки сохраняют пробелы: <code>/start "two words" plain</code> →
+        <code>{"two words", "plain"}</code>.</td></tr>
+    <tr><td><code>on_web_app_data(h)</code></td><td>Сообщение с <code>web_app_data</code>; контекст содержит
+        <code>data</code> и <code>button_text</code>.</td></tr>
+    <tr><td><code>on_callback_query(h)</code></td><td>Нажатие inline-кнопки; <code>ctx.answer(...)</code> отправляет
+        <code>answerCallbackQuery</code>.</td></tr>
+    <tr><td><code>on_inline_query(h)</code></td><td>Inline-запрос; <code>ctx.answer(results, ...)</code> отвечает
+        <code>answerInlineQuery</code>.</td></tr>
+    <tr><td><code>on_chosen_inline_result(h)</code></td><td>Выбранный inline-результат.</td></tr>
+    <tr><td><code>on_pre_checkout_query(h)</code></td><td>Платёжный запрос перед оплатой.</td></tr>
+    <tr><td><code>on_text(h)</code></td><td>Сообщение с текстом, которое не забрал обработчик команды.</td></tr>
+    <tr><td><code>on_message(h)</code></td><td>Запасной обработчик для сообщений без более специфичного обработчика
+        (фото, стикеры, команды без <code>on_text</code> и т. п.).</td></tr>
+    <tr><td><code>on_update(h)</code></td><td>Вызывается для каждого обновления до специфичного обработчика (логи,
+        метрики, аудит).</td></tr>
+    <tr><td><code>on_polling_error(h)</code></td><td>Ошибки <code>getUpdates</code>.</td></tr>
+    <tr><td><code>on_handler_error(h)</code></td><td>Исключения, выброшенные обработчиками (передаётся текст
+        <code>std::string</code>). Исключение не останавливает цикл обновлений.</td></tr>
+</table>
+
+<h3>Порядок маршрутизации сообщения</h3>
+<ol>
+    <li><code>on_update</code> (если задан).</li>
+    <li>Если у сообщения есть <code>web_app_data</code> и задан <code>on_web_app_data</code> — он.</li>
+    <li>Если текст начинается с <code>/</code> и для команды есть обработчик — <code>on_command</code>. Команда с
+        упоминанием другого бота (<code>/start@OtherBot</code>) не забирается, если задано
+        <code>set_username("MyBot")</code>.</li>
+    <li>Иначе если есть текст и задан <code>on_text</code> — он.</li>
+    <li>Иначе <code>on_message</code> (если задан).</li>
+</ol>
+
+<h3>Контексты обработчиков</h3>
+<pre><code>my_bot-&gt;on_command("start", [](const message_context&amp; ctx,
+                            const std::vector&lt;std::string&gt;&amp; args) {
+    // ctx.source  — update целиком
+    // ctx.msg     — message (chat, from, text, message_id, ...)
+    // ctx.tg      — shared_ptr&lt;api&gt; для асинхронных вызовов
+    ctx.reply("Привет!", send_options{.parse_mode = parse_modes::html});
+});
+
+my_bot-&gt;on_callback_query([](const callback_context&amp; ctx) {
+    const std::string data = ctx.query.data.value_or("");
+    ctx.answer("Получено: " + data, false);          // show_alert = false
+});
+
+my_bot-&gt;on_inline_query([](const inline_context&amp; ctx) {
+    json::array results;
+    results.push_back(json::object{
+        {"type", "article"}, {"id", "1"}, {"title", "Эхо: " + ctx.query.query},
+        {"input_message_content", json::object{{"message_text", ctx.query.query}}}
+    });
+    ctx.answer(std::move(results));
+});
+
+my_bot-&gt;on_web_app_data([](const web_app_context&amp; ctx) {
+    // ctx.data.data, ctx.data.button_text
+    ctx.reply("Mini App прислал: " + ctx.data.data);
+});</code></pre>
+<div class="callout"><strong>Время жизни.</strong> Ссылки внутри контекста (<code>ctx.msg</code>,
+    <code>ctx.query</code>, <code>ctx.data</code>) действительны только во время вызова обработчика. Если данные
+    нужны в асинхронном callback'е позже, скопируйте их (идентификатор чата, текст и т. п.). Объект
+    <code>ctx.tg</code> — <code>shared_ptr</code>, его можно безопасно захватить в лямбду.</div>
+
+<h3>Ручная отправка обновления</h3>
+<pre><code>update upd = update::from_json(json::parse_value(raw_json));
+my_bot-&gt;async_dispatch(std::move(upd), [] {
+    // выполнено после обработчика на strand бота
+});</code></pre>
+</section>
+
+<section class="chapter page-break" id="s9">
+<h2><span class="num">9.</span> Long polling</h2>
+<pre><code>polling_options polling;
+polling.updates.timeout_seconds = 30;      // таймаут getUpdates
+polling.updates.limit = 100;               // до 100 обновлений за запрос
+polling.updates.allowed_updates = {"message", "callback_query", "inline_query"};
+polling.retry_min = std::chrono::seconds(1);   // пауза перед повтором после сетевой ошибки
+polling.retry_max = std::chrono::seconds(30);  // верхняя граница экспоненциального backoff
+
+my_bot-&gt;start_polling(polling);
+// ...
+my_bot-&gt;stop_polling();</code></pre>
+<ul>
+    <li><code>my_bot-&gt;polling()</code> — идёт ли цикл; <code>my_bot-&gt;offset()</code> — текущий offset;
+        <code>set_offset(n)</code> — задать вручную.</li>
+    <li>Обработчик может вызвать <code>stop_polling()</code> прямо внутри себя: цикл остановится сразу после
+        текущего обновления и не отправит лишний запрос.</li>
+    <li>При ошибке сети/5xx/429 выполняется повтор с экспоненциальной задержкой от <code>retry_min</code> до
+        <code>retry_max</code>; ошибка передаётся в <code>on_polling_error</code> (для 429 доступно
+        <code>err.retry_after()</code>).</li>
+    <li>Ошибки Bot API 401/404 (недействительный токен, бот удалён) останавливают цикл, чтобы не крутиться
+        вхолостую.</li>
+    <li><code>stop_polling()</code> не обрывает уже отправленный HTTP-запрос: он завершится по таймауту или ответу,
+        его результат будет проигнорирован.</li>
+</ul>
+<div class="callout note"><strong>Один бот — один polling.</strong> Telegram не позволяет одновременно использовать
+    <code>getUpdates</code> и webhook. Если ранее был установлен webhook, выполните
+    <code>client-&gt;delete_webhook(true)</code> (сброс накопленных обновлений) перед <code>start_polling()</code>.</div>
+</section>
+
+<section class="chapter page-break" id="s10">
+<h2><span class="num">10.</span> Webhook и HTTP-сервер</h2>
+<p>Telegram присылает обновления HTTPS-запросом <code>POST</code> на ваш публичный URL. Библиотека предоставляет
+    асинхронный HTTP/1.1-сервер (<code>http_server</code>), который удобно ставить за reverse proxy (nginx, Caddy),
+    завершающий TLS, или использовать напрямую для локальных/Mini App-задач.</p>
+
+<h3>Минимальный webhook-бот</h3>
+<pre><code>asio::io_context io;
+http_server_options server_options;
+server_options.address = "0.0.0.0";
+server_options.port = 8080;
+auto server = http_server::create(io.get_executor(), server_options);
+
+auto my_bot = bot::create(io.get_executor(), token);
+my_bot-&gt;attach_webhook(*server, "/webhook", "секретная-строка");
+my_bot-&gt;on_command("ping", [](const message_context&amp; ctx, const std::vector&lt;std::string&gt;&amp;) {
+    ctx.reply("pong");
+});
+server-&gt;add_route("GET", "/health", [](const http_request&amp;, http_server::respond_cb respond) {
+    respond(http_response::json(200, json::object{{"ok", true}}));
+});
+
+server-&gt;async_start([&amp;](const error_code&amp; err, std::uint16_t port) {
+    if (err) return;
+    // Telegram требует HTTPS; PUBLIC_URL — адрес https://bot.example.org
+    my_bot-&gt;api_client()-&gt;set_webhook("https://bot.example.org/webhook",
+        "секретная-строка", {"message", "callback_query"}, false,
+        [](const error&amp; e, bool) {
+            if (e) std::cerr &lt;&lt; "setWebhook: " &lt;&lt; e.message() &lt;&lt; '\n';
+        });
+});
+io.run();</code></pre>
+
+<h3>Что делает <code>attach_webhook</code></h3>
+<ol>
+    <li>Регистрирует маршрут <code>POST &lt;path&gt;</code> в <code>http_server</code>.</li>
+    <li>Если задан <code>secret_token</code>, сравнивает заголовок <code>X-Telegram-Bot-Api-Secret-Token</code> за
+        постоянное время. Несовпадение → <code>401</code> и JSON с ошибкой.</li>
+    <li>Разбирает тело как JSON-объект и <code>update::from_json</code>; ошибка → <code>400</code>.</li>
+    <li>Ставит обновление в очередь <code>bot::async_dispatch</code> и сразу отвечает
+        <code>200 {"ok":true}</code>, чтобы Telegram не повторял доставку.</li>
+</ol>
+
+<h3>Маршруты, запросы и ответы</h3>
+<pre><code>server-&gt;add_route("GET", "/api/user", [](const http_request&amp; req, http_server::respond_cb respond) {
+    const auto name = req.query_param("name").value_or("гость");
+    const auto token = req.header("x-api-key");        // пусто, если заголовка нет
+    http_response response = http_response::json(200, json::object{
+        {"ok", true}, {"name", name}, {"has_key", token.has_value()}
+    });
+    response.headers["Cache-Control"] = "no-store";
+    respond(std::move(response));
+});
+
+server-&gt;serve_static("/", "/path/to/mini_app");         // index.html, app.js, styles.css
+server-&gt;serve_static("/static", "/path/to/assets");     // префикс URL</code></pre>
+<table>
+    <tr><th>Член <code>http_request</code></th><th>Описание</th></tr>
+    <tr><td><code>method</code>, <code>target</code>, <code>version</code></td><td>Метод, исходный target с query,
+        версия HTTP.</td></tr>
+    <tr><td><code>path</code>, <code>query</code></td><td>Путь (percent-decoded) и сырая строка запроса.</td></tr>
+    <tr><td><code>headers</code>, <code>header(name)</code></td><td>Заголовки с именами в нижнем регистре и
+        <code>std::optional&lt;std::string&gt;</code>.</td></tr>
+    <tr><td><code>query_param(name)</code></td><td>Параметр query с декодированием form-urlencoded.</td></tr>
+    <tr><td><code>body</code></td><td>Тело запроса (ограничено <code>max_body_size</code>, по умолчанию 4 МиБ).</td></tr>
+    <tr><td><code>mini_app_init_data()</code></td><td><code>X-Telegram-Init-Data</code> или
+        <code>Authorization: tma &lt;initData&gt;</code>.</td></tr>
+</table>
+<p>Сервер отвечает одним запросом на соединение (<code>Connection: close</code>) с <code>Content-Length</code>.
+    Запросы с <code>Transfer-Encoding: chunked</code> отклоняются с <code>501</code>; слишком большое тело —
+    <code>413</code>; статика защищена от <code>..</code> в пути (<code>403</code>) и читается синхронно (для больших
+    файлов используйте reverse proxy или отдачу файлов своим маршрутом).</p>
+<div class="callout warn"><strong>HTTPS для webhook.</strong> Сам <code>http_server</code> — HTTP-сервер без TLS
+    (в <code>streams</code> реализован клиентский TLS). Для продакшена ставьте его за nginx/Caddy с сертификатом
+    Let's Encrypt или используйте long polling. Для локального Mini App-примера HTTP на <code>127.0.0.1</code>
+    допустим, а для Telegram нужен публичный HTTPS-адрес.</div>
+</section>
+
+<section class="chapter page-break" id="s11">
+<h2><span class="num">11.</span> Файлы и вложения</h2>
+<p>Отправка файла по <code>file_id</code> или публичному URL не требует загрузки — передайте строку в
+    <code>send_photo</code>/<code>send_document</code>:</p>
+<pre><code>client-&gt;send_photo(chat_id, "https://example.org/cat.png", "Подпись",
+    send_options{.parse_mode = parse_modes::html},
+    [](const error&amp; err, const message&amp; msg) { /* ... */ });
+
+client-&gt;send_document(chat_id, file_id, "Отчёт.pdf", {}, callback);</code></pre>
+
+<h3>Загрузка локального файла (multipart/form-data)</h3>
+<pre><code>std::ifstream input(path, std::ios::binary);
+std::string bytes((std::istreambuf_iterator&lt;char&gt;(input)),
+                  std::istreambuf_iterator&lt;char&gt;());
+client-&gt;send_document_upload(chat_id, "report.pdf", std::move(bytes),
+    "Годовой отчёт", send_options{}, [](const error&amp; err, const message&amp; msg) {
+        if (err) std::cerr &lt;&lt; err.message() &lt;&lt; '\n';
+    });
+
+// произвольный multipart-вызов:
+std::vector&lt;file_upload&gt; files;
+files.push_back({"photo", "cat.png", "image/png", png_bytes});
+client-&gt;async_call_multipart("sendPhoto", json::object{{"chat_id", chat_id}},
+    files, [](const error&amp; err, const json::value&amp; result) { /* ... */ });</code></pre>
+<p>Ограничения Telegram на размеры файлов (50 МБ для загрузки ботом, 20 МБ для скачивания) остаются на стороне
+    Bot API. Для отправки без копирования в памяти читайте файл потоково и передавайте байты в
+    <code>send_*_upload</code>.</p>
+
+<h3>Получение информации о файле</h3>
+<pre><code>client-&gt;get_file(file_id, [](const error&amp; err, const file&amp; info) {
+    if (err || !info.file_path) return;
+    // URL: https://api.telegram.org/file/bot&lt;token&gt;/&lt;file_path&gt;
+    // или streams::tcp_stream / http_client на api.telegram.org
+});</code></pre>
+</section>
+
+<section class="chapter page-break" id="s12">
+<h2><span class="num">12.</span> Типы данных и команды</h2>
+<h3>Модели</h3>
+<table>
+    <tr><th>Структура</th><th>Основные поля</th></tr>
+    <tr><td><code>user</code></td><td><code>id</code>, <code>is_bot</code>, <code>first_name</code>,
+        <code>last_name</code>, <code>username</code>, <code>language_code</code>, <code>is_premium</code>,
+        <code>can_join_groups</code>, <code>can_read_all_group_messages</code>, <code>supports_inline_queries</code>,
+        <code>display_name()</code>, <code>to_json()</code>.</td></tr>
+    <tr><td><code>chat</code></td><td><code>id</code>, <code>type</code> (<code>chat_type</code>),
+        <code>title</code>, <code>username</code>, <code>first_name</code>, <code>last_name</code>,
+        <code>is_forum</code>.</td></tr>
+    <tr><td><code>message</code></td><td><code>message_id</code>, <code>from</code> (optional),
+        <code>sender_chat</code>, <code>date</code>, <code>chat</code>, <code>text</code>, <code>caption</code>,
+        <code>entities</code>, <code>photo</code>, <code>document</code>, <code>location</code>,
+        <code>contact</code>, <code>web_app_data</code>, <code>reply_to_message</code>,
+        <code>media_group_id</code>, <code>edit_date</code>, <code>has_protected_content</code>.</td></tr>
+    <tr><td><code>callback_query</code></td><td><code>id</code>, <code>from</code>, <code>message</code>,
+        <code>inline_message_id</code>, <code>data</code>, <code>chat_instance</code>,
+        <code>game_short_name</code>.</td></tr>
+    <tr><td><code>inline_query</code></td><td><code>id</code>, <code>from</code>, <code>query</code>,
+        <code>offset</code>, <code>chat_type</code>, <code>location</code>.</td></tr>
+    <tr><td><code>web_app_data</code></td><td><code>data</code>, <code>button_text</code>.</td></tr>
+    <tr><td><code>update</code></td><td><code>update_id</code>; <code>message</code>, <code>edited_message</code>,
+        <code>channel_post</code>, <code>edited_channel_post</code>, <code>callback_query</code>,
+        <code>inline_query</code>, <code>chosen_inline_result</code>, <code>pre_checkout_query</code>;
+        <code>raw</code> — исходный <code>json::value</code>; <code>kind()</code>,
+        <code>as_message()</code>.</td></tr>
+    <tr><td><code>file</code></td><td><code>file_id</code>, <code>file_unique_id</code>, <code>file_size</code>,
+        <code>file_path</code>.</td></tr>
+</table>
+<p>Каждая структура разбирается статическим методом <code>from_json(const json::value&amp;)</code>. Неизвестные поля
+    не ломают разбор; полное обновление всегда доступно через <code>update::raw</code>.</p>
+
+<h3>Разбор команд</h3>
+<pre><code>const command cmd = parse_command("/start@MyBot \"два слова\" 42");
+// cmd.is_command() == true
+// cmd.name == "start"  (в нижнем регистре, без '/')
+// cmd.mention == "MyBot"
+// cmd.args == {"два слова", "42"}
+// cmd.raw_text — исходный текст
+
+const command from_message = parse_command(ctx.msg);</code></pre>
+<p>Для сообщений с <code>text</code> диспетчер уже разбирает команды и передаёт аргументы в
+    <code>on_command</code>; <code>parse_command</code> пригодится при ручной обработке <code>update::raw</code>.</p>
+</section>
+
+<section class="chapter page-break" id="s13">
+<h2><span class="num">13.</span> Telegram Mini Apps</h2>
+<p class="lead-small">Telegram Mini App — веб-приложение (HTML/CSS/JS), открываемое внутри Telegram по кнопке
+    <code>web_app</code>. Telegram передаёт ему строку <code>initData</code> с подписанными данными пользователя.
+    Backend обязан проверить подпись, иначе злоумышленник сможет подделать пользователя.</p>
+
+<h3>13.1. Схема работы</h3>
+<ol>
+    <li>Бот показывает кнопку с URL Mini App: inline-кнопка <code>web_app</code>, reply-кнопка <code>web_app</code>
+        или кнопка меню чата/бота <code>menu_button_web_app</code>.</li>
+    <li>Пользователь открывает приложение; в браузере Telegram загружает страницу и подключает
+        <code>telegram-web-app.js</code> (<code>window.Telegram.WebApp</code>).</li>
+    <li>Фронтенд читает <code>Telegram.WebApp.initData</code> и отправляет её на backend (заголовок
+        <code>X-Telegram-Init-Data</code> или <code>Authorization: tma &lt;initData&gt;</code>).</li>
+    <li>Backend вызывает <code>mini_app::validate_init_data(raw, bot_token, options)</code> и получает
+        <code>user</code>, <code>chat</code>, <code>start_param</code> и другие поля.</li>
+    <li>Для отправки данных боту: <code>Telegram.WebApp.sendData(json)</code> (reply-клавиатурная кнопка) или
+        inline-режим с <code>answerWebAppQuery</code>.</li>
+</ol>
+
+<h3>13.2. Кнопки Mini App и меню</h3>
+<pre><code>// inline-кнопка под сообщением
+inline_keyboard_markup keyboard;
+keyboard.add_row({inline_keyboard_button::mini_app("Открыть приложение",
+    "https://example.org/app")});
+
+// reply-кнопка (результат sendData придёт как message.web_app_data)
+keyboard_button::mini_app("Открыть приложение", "https://example.org/app");
+
+// кнопка меню бота / чата
+menu_button_web_app menu{"Открыть приложение", {"https://example.org/app"}};
+client-&gt;set_chat_menu_button(menu.to_json());</code></pre>
+
+<h3>13.3. Данные из Mini App в боте</h3>
+<pre><code>my_bot-&gt;on_web_app_data([](const web_app_context&amp; ctx) {
+    // ctx.data.data        — строка, переданная Telegram.WebApp.sendData(...)
+    // ctx.data.button_text — текст нажатой reply-кнопки
+    ctx.reply("Получено: " + ctx.data.data);
+});</code></pre>
+<p>Если Mini App работает в inline-режиме (открыт через inline-кнопку <code>web_app</code>), result отправляется
+    методом <code>answerWebAppQuery</code>:</p>
+<pre><code>client-&gt;answer_web_app_query(web_app_query_id,
+    json::object{
+        {"type", "article"}, {"id", "1"}, {"title", "Результат из Mini App"},
+        {"input_message_content", json::object{{"message_text", "Готово!"}}}
+    },
+    [](const error&amp; err, const std::string&amp; inline_message_id) {
+        if (err) std::cerr &lt;&lt; err.message() &lt;&lt; '\n';
+    });</code></pre>
+
+<h3>13.4. Проверка initData ключом бота</h3>
+<p>Telegram формирует <code>initData</code> как строку <code>key=value&amp;key=value...</code> в
+    <code>application/x-www-form-urlencoded</code> (значения URL-кодируются, включая JSON поля <code>user</code>,
+    <code>chat</code>, <code>receiver</code>). Проверка:</p>
+<ol>
+    <li>Разобрать поля и URL-декодировать значения (<code>+</code> → пробел, <code>%XX</code> → байт).</li>
+    <li>Взять все поля, кроме <code>hash</code> и <code>signature</code>, отсортировать по имени и собрать
+        <code>data_check_string</code> строками <code>key=value</code>, разделёнными <code>\n</code>.</li>
+    <li><code>secret_key = HMAC_SHA256(key = "WebAppData", data = bot_token)</code>: ключ — константа
+        <code>"WebAppData"</code>, сообщение — токен бота.</li>
+    <li><code>expected = HMAC_SHA256(key = secret_key, data = data_check_string)</code>.</li>
+    <li>Hex-строка <code>expected</code> должна совпасть с полем <code>hash</code>; сравнение выполняется за
+        постоянное время.</li>
+    <li>Проверить свежесть <code>auth_date</code> (по умолчанию не старше 24 часов, допустимое опережение часов —
+        60 секунд).</li>
+</ol>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+using namespace ashprenger::telegram;
+
+mini_app::validation_options options;
+options.max_age = std::chrono::seconds(86400);
+options.clock_skew = std::chrono::seconds(60);
+
+const auto result = mini_app::validate_init_data(raw_init_data, bot_token, options);
+if (!result.ok()) {
+    // result.error — boost::system::error_code категории mini_app
+    // mini_app::errc::invalid_hash, expired, auth_date_in_future,
+    // malformed_query, missing_hash, missing_auth_date, invalid_field_json, ...
+    return;
+}
+const mini_app::init_data&amp; data = result.data;
+if (!data.user) return;
+std::int64_t user_id = data.user-&gt;id;
+std::string name = data.user-&gt;first_name;
+std::optional&lt;std::string&gt; username = data.user-&gt;username;
+std::string start_param = data.start_param.value_or("");
+std::optional&lt;chat&gt; chat = data.chat;
+// data.user, data.receiver, data.chat разобраны из JSON полей
+// data.fields — все исходные поля, data.field("query_id")</code></pre>
+<table>
+    <tr><th>Поле <code>validation_options</code></th><th>По умолчанию</th><th>Описание</th></tr>
+    <tr><td><code>max_age</code></td><td>24 ч</td><td>Максимальный возраст <code>auth_date</code>; ≤ 0 отключает
+        проверку возраста.</td></tr>
+    <tr><td><code>check_auth_date</code></td><td><code>true</code></td><td>Отключение всех проверок
+        <code>auth_date</code>.</td></tr>
+    <tr><td><code>clock_skew</code></td><td>60 с</td><td>Допустимое опережение системных часов.</td></tr>
+    <tr><td><code>now_seconds</code></td><td>0</td><td>Фиксированное «сейчас» для детерминированных тестов.</td></tr>
+    <tr><td><code>parse_json_fields</code></td><td><code>true</code></td><td>Разбирать ли JSON полей
+        <code>user</code>, <code>receiver</code>, <code>chat</code>.</td></tr>
+</table>
+
+<h4>Проверка сторонней подписью Ed25519</h4>
+<p>Если нужно проверить подлинность данных без токена бота (например, на отдельном сервисе), используется поле
+    <code>signature</code> — подпись Ed25519 от Telegram над тем же <code>data_check_string</code>:</p>
+<pre><code>const auto verified = mini_app::verify_init_data_signature(
+    raw_init_data,
+    mini_app::telegram_production_public_key,   // или telegram_test_public_key
+    options);
+if (!verified.ok()) { /* mini_app::errc::missing_signature / invalid_signature */ }</code></pre>
+
+<h3>13.5. Backend Mini App: маршруты и проверка</h3>
+<pre><code>http_response unauthorized(int code, const std::string&amp; description) {
+    return http_response::json(code, json::object{
+        {"ok", false}, {"error_code", code}, {"description", description}
+    });
+}
+
+std::optional&lt;mini_app::init_data&gt; authenticate(const http_request&amp; req,
+        const std::string&amp; token, http_response&amp; err) {
+    const auto raw = req.mini_app_init_data();          // X-Telegram-Init-Data / Authorization: tma
+    if (!raw) { err = unauthorized(401, "Missing initData"); return std::nullopt; }
+
+    mini_app::validation_options options;
+    options.max_age = std::chrono::seconds(86400);
+    auto result = mini_app::validate_init_data(*raw, token, options);
+    if (!result.ok() || !result.data.user) {
+        err = unauthorized(401, "Invalid initData: " + result.message());
+        return std::nullopt;
+    }
+    return result.data;
+}
+
+server-&gt;add_route("GET", "/api/me", [&amp;](const http_request&amp; req,
+                              http_server::respond_cb respond) {
+    http_response err;
+    const auto data = authenticate(req, token, err);
+    if (!data) { respond(std::move(err)); return; }
+    respond(http_response::json(200, json::object{
+        {"ok", true}, {"user", data-&gt;user-&gt;to_json()},
+        {"start_param", data-&gt;start_param.value_or("")}
+    }));
+});</code></pre>
+<ul>
+    <li>Никогда не доверяйте <code>user</code>, переданному в JSON тела запроса или query-параметрах — берите
+        пользователя только из проверенной <code>initData</code>.</li>
+    <li>Ограничивайте <code>max_age</code> задачей приложения; для чувствительных операций проверяйте свежесть
+        повторно.</li>
+    <li>Передавайте <code>initData</code> в заголовке (<code>X-Telegram-Init-Data</code>), а не в URL, чтобы она не
+        попала в логи прокси.</li>
+    <li>Для Mini App обязателен HTTPS; URL кнопки должен быть публичным HTTPS-адресом.</li>
+</ul>
+
+<h3>13.6. Frontend мини-приложения (файлы в <code>telegram/mini_app/</code>)</h3>
+<p>Пример фронтенда состоит из трёх файлов:</p>
+<ul>
+    <li><code>telegram/mini_app/index.html</code> — разметка на русском: профиль, форма отзыва с рейтингом,
+        список отзывов, кнопки «Отправить отзыв» и «Отправить web_app_data боту»; подключает
+        <code>https://telegram.org/js/telegram-web-app.js</code>.</li>
+    <li><code>telegram/mini_app/styles.css</code> — адаптивная вёрстка с CSS-переменными темы Telegram
+        (<code>--tg-theme-*</code>), светлая/тёмная тема наследуется от клиента.</li>
+    <li><code>telegram/mini_app/app.js</code> — инициализация <code>Telegram.WebApp</code>, применение
+        <code>themeParams</code>, запросы к <code>/api/me</code> и <code>/api/feedback</code> с заголовком
+        <code>X-Telegram-Init-Data</code>, <code>MainButton</code>, <code>sendData</code>.</li>
+</ul>
+<pre><code>const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+
+// Тема из Telegram
+for (const [key, cssVar] of Object.entries({
+    bg_color: '--tg-theme-bg-color',
+    text_color: '--tg-theme-text-color',
+    button_color: '--tg-theme-button-color',
+    secondary_bg_color: '--tg-theme-secondary-bg-color'
+})) {
+    if (tg.themeParams[key]) document.documentElement.style.setProperty(cssVar, tg.themeParams[key]);
+}
+
+// Запрос к backend с проверкой initData
+async function api(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    headers['X-Telegram-Init-Data'] = tg.initData;
+    if (options.body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {
+        method: options.method || 'GET',
+        headers,
+        body: options.body ? JSON.stringify(options.body) : undefined
+    });
+    const payload = await response.json();
+    if (!response.ok || payload.ok === false) throw new Error(payload.description);
+    return payload;
+}
+
+const me = await api('/api/me');                 // { ok, user, start_param }
+await api('/api/feedback', {
+    method: 'POST',
+    body: { text: 'Отличный Mini App', rating: 5 }
+});
+
+tg.MainButton.setText('Отправить отзыв');
+tg.MainButton.onClick(submitFeedback);
+tg.MainButton.show();
+
+// Отправить данные боту (придёт как message.web_app_data):
+tg.sendData(JSON.stringify({ action: 'ping' }));</code></pre>
+<div class="callout note"><strong>Локальная отладка.</strong> В обычном браузере <code>Telegram.WebApp</code>
+    отсутствует, <code>initData</code> пустая, а backend корректно отвечает <code>401</code>. Для отладки в
+    Telegram разместите сайт на HTTPS (ngrok, Cloudflare Tunnel, Caddy с сертификатом) и укажите этот адрес в
+    <code>MINI_APP_URL</code> / BotFather (Menu Button → Configure menu button).</div>
+
+<h3>13.7. Запуск примера мини-приложения</h3>
+<p>Исходник сервера: <code>examples/telegram_mini_app.cpp</code>. Он отдаёт статику из
+    <code>telegram/mini_app/</code>, проверяет <code>initData</code> на каждом <code>/api/*</code> и запускает бота,
+    который показывает Mini App inline-кнопкой, reply-кнопкой и кнопкой меню.</p>
+<pre><code># офлайн-самопроверка (поднимает сервер на loopback, подписывает initData и проверяет все endpoint'ы)
+./build/example_telegram_mini_app --demo
+
+# рабочий запуск: нужен токен бота и публичный HTTPS URL мини-приложения
+export TELEGRAM_BOT_TOKEN="123456:ABC..."
+export MINI_APP_URL="https://your-public-host.example.org"
+./build/example_telegram_mini_app --host 127.0.0.1 --port 8080 \
+    --assets telegram/mini_app</code></pre>
+<p>В Telegram для Mini App обязателен HTTPS: поставьте <code>example_telegram_mini_app</code> на порт 8080 за
+    nginx/Caddy с TLS и проксируйте туда <code>MINI_APP_URL</code>, либо опубликуйте через
+    <code>cloudflared tunnel</code>/<code>ngrok http 8080</code> и укажите полученный HTTPS-адрес в
+    <code>MINI_APP_URL</code>. После запуска бот зарегистрирует меню-кнопку
+    <code>setChatMenuButton</code>; команды <code>/start</code> и <code>/open</code> также показывают кнопки
+    Mini App.</p>
+</section>
+
+<section class="chapter page-break" id="s14">
+<h2><span class="num">14.</span> Ошибки и надёжность</h2>
+<ul>
+    <li><strong>Сетевые ошибки</strong> (<code>err.code</code> — код Boost.Asio или <code>streams</code>, включая
+        ошибки проверки TLS-сертификата) возвращаются в callback; при polling цикл повторяет запрос с задержкой.</li>
+    <li><strong>Ошибки Bot API</strong> (<code>errc::api_error</code>): <code>api_code</code> и
+        <code>description</code> совпадают с ответом Telegram. Для <code>429 Too Many Requests</code> используйте
+        <code>err.retry_after()</code>; для миграции группы в супергруппу — <code>err.migrate_to_chat_id()</code>;
+        для <code>403</code> — пользователь заблокировал бота; для <code>400 chat not found</code> — неверный
+        <code>chat_id</code>.</li>
+    <li><strong>Таймауты</strong>: <code>api_options::request_timeout</code> и
+        <code>http_client_request::timeout</code>; при истечении соединение разрывается, callback получает
+        <code>errc::request_timeout</code>. Для <code>getUpdates</code> таймаут автоматически равен
+        <code>timeout_seconds + polling_grace</code>.</li>
+    <li><strong>Ограничение размера ответа</strong>: <code>max_response_size</code> (64 МиБ) защищает от
+        бесконечного тела; заголовки ограничены <code>max_header_size</code> (64 КиБ).</li>
+    <li><strong>Исключения обработчиков</strong> перехватываются диспетчером и передаются в
+        <code>on_handler_error</code>; обработчик не роняет <code>io_context</code>. Исключения при разборе
+        ответа API превращаются в <code>errc::invalid_response</code>.</li>
+    <li><strong>Логирование</strong>: <code>on_update</code> удобно использовать для журнала входящих обновлений, а
+        <code>on_polling_error</code>/<code>on_handler_error</code> — для алертов.</li>
+</ul>
+<pre><code>my_bot-&gt;on_polling_error([](const error&amp; err) {
+    if (err.retry_after())
+        std::cerr &lt;&lt; "rate limited, retry in " &lt;&lt; *err.retry_after() &lt;&lt; "s: " &lt;&lt; err.message() &lt;&lt; '\n';
+    else
+        std::cerr &lt;&lt; "polling: " &lt;&lt; err.message() &lt;&lt; '\n';
+});
+my_bot-&gt;on_handler_error([](const std::string&amp; text) {
+    std::cerr &lt;&lt; "handler threw: " &lt;&lt; text &lt;&lt; '\n';
+});</code></pre>
+</section>
+
+<section class="chapter page-break" id="s15">
+<h2><span class="num">15.</span> Тесты и проверка примеров</h2>
+<p>Тесты находятся в <code>tests/telegram_test.cpp</code> (CTest-тест <code>telegram_unit</code>) и не требуют
+    сети: mock-сервер Bot API поднимается на loopback-интерфейсе средствами самой библиотеки, а для ответов
+    <code>chunked</code> и до EOF используется сырой сокет. У каждого теста свой <code>io_context</code> и
+    watchdog на 15 секунд.</p>
+<h3>Что покрыто</h3>
+<ul>
+    <li>разбор моделей: <code>update</code>, <code>message</code>, <code>user</code>, <code>chat</code>,
+        <code>reply_to_message</code>, <code>photo</code>, <code>callback_query</code>,
+        <code>inline_query</code>, <code>web_app_data</code>, <code>parse_command</code> с кавычками и
+        упоминанием;</li>
+    <li>JSON клавиатур: inline/reply/remove/menu, кнопки <code>web_app</code>;</li>
+    <li>Mini Apps: URL-декодирование кириллицы и <code>+</code>, валидный <code>initData</code>, подмена поля,
+        неверный токен, отсутствие/дубликаты полей, срок <code>auth_date</code>, JSON пользователя, Ed25519
+        (валидная/испорченная/отсутствующая подпись);</li>
+    <li>HTTP-клиент: GET/POST, пользовательские заголовки, префикс <code>base_url</code>, таймаут, две параллельные
+        операции на двух соединениях, <code>chunked</code> с расширением и trailer, ответ до EOF, некорректный
+        chunk, неверная схема URL;</li>
+    <li>Bot API: <code>getMe</code>, <code>sendMessage</code> с опциями и <code>extra</code>, строковый
+        <code>chat_id</code>, ошибка API с <code>retry_after</code>, HTTP 502 с текстовым телом, невалидный JSON,
+        <code>getUpdates</code> с offset/limit/allowed_updates, <code>answerWebAppQuery</code>, multipart-загрузка
+        <code>sendPhoto</code>;</li>
+    <li>диспетчер бота: команды и аргументы, <code>on_text</code>, <code>on_message</code>,
+        <code>on_web_app_data</code>, callback и inline-ответы, чужая команда <code>@OtherBot</code>, исключение
+        обработчика, <code>on_update</code>;</li>
+    <li>long polling: два обновления за запрос, остановка из обработчика, сдвиг offset до последнего
+        <code>update_id + 1</code>, остановка при 401 без повторов;</li>
+    <li>webhook и сервер: приём обновления с секретом, 401 при неверном секрете, 400 при плохом JSON, статика,
+        защита от <code>../</code>.</li>
+</ul>
+
+<h3>Запуск</h3>
+<pre><code>ctest --test-dir build --output-on-failure          # все тесты проекта
+ctest --test-dir build -R telegram -V              # telegram_unit и demo-примеры
+./build/telegram_test                              # напрямую: "all telegram tests passed"
+./build/example_telegram_echo_bot --demo
+./build/example_telegram_webhook_bot --demo
+./build/example_telegram_mini_app --demo</code></pre>
+<p>Примеры тоже протестированы: в CMake для каждого зарегистрирован CTest-тест
+    (<code>example_telegram_echo_bot_demo</code>, <code>example_telegram_webhook_bot_demo</code>,
+    <code>example_telegram_mini_app_demo</code>, <code>example_telegram_simplified_bot_demo</code>), запускающий
+    бинарник с <code>--demo</code> без сети и токена. Тесты нового упрощённого слоя — в
+    <code>telegram_extras_unit</code> (см. раздел 28).
+    Дополнительно весь набор можно прогнать под AddressSanitizer/UndefinedBehaviorSanitizer:</p>
+<pre><code>cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+cmake --build build-asan -j
+ctest --test-dir build-asan --output-on-failure</code></pre>
+</section>
+
+<section class="chapter page-break" id="s16">
+<h2><span class="num">16.</span> Примеры в репозитории</h2>
+<h3>16.1. <code>examples/telegram_echo_bot.cpp</code> — эхо-бот на long polling</h3>
+<p>Показывает:</p>
+<ul>
+    <li>фабрику <code>bot::create(executor, token, api_options)</code> и <code>start_polling(polling_options)</code>;</li>
+    <li>команды <code>/start</code> (с аргументами и inline-клавиатурой), <code>/ping</code>, <code>/help</code>,
+        <code>/keyboard</code> (reply-клавиатура с контактом, геолокацией и кнопкой Mini App), <code>/menu</code>
+        (<code>set_chat_menu_button</code> с <code>menu_button_web_app</code>);</li>
+    <li>обработку <code>callback_query</code> с <code>answer</code> и <code>edit_message_text</code>;</li>
+    <li>inline-режим: <code>answer_inline_query</code> со статьёй-эхом;</li>
+    <li><code>web_app_data</code> от reply-кнопки Mini App;</li>
+    <li>ошибки polling и исключения обработчиков.</li>
+</ul>
+<pre><code>my_bot-&gt;on_command("start", [&amp;](const message_context&amp; ctx,
+                            const std::vector&lt;std::string&gt;&amp; args) {
+    inline_keyboard_markup keyboard;
+    keyboard.add_row({
+        inline_keyboard_button::callback("👍 Нравится", "like"),
+        inline_keyboard_button::link("Документация", "https://core.telegram.org/bots/api")
+    });
+    if (!mini_app_url.empty())
+        keyboard.add_row({inline_keyboard_button::mini_app("Открыть Mini App", mini_app_url)});
+
+    send_options options;
+    options.parse_mode = parse_modes::html;
+    options.reply_markup = markup_json(keyboard);
+    ctx.reply("Привет, &lt;b&gt;друг&lt;/b&gt;!", options);
+});
+
+my_bot-&gt;on_web_app_data([&amp;](const web_app_context&amp; ctx) {
+    send_options options;
+    options.parse_mode = parse_modes::html;
+    ctx.reply("Пришло из Mini App: &lt;code&gt;" + ctx.data.data + "&lt;/code&gt;", options);
+});</code></pre>
+<p>Запуск с реальным ботом:</p>
+<pre><code>export TELEGRAM_BOT_TOKEN="123456:ABC..."
+export MINI_APP_URL="https://example.org/app"     # опционально
+./build/example_telegram_echo_bot
+./build/example_telegram_echo_bot --demo           # офлайн-самопроверка</code></pre>
+
+<h3>16.2. <code>examples/telegram_webhook_bot.cpp</code> — webhook-бот</h3>
+<p>Создаёт <code>http_server</code>, привязывает <code>attach_webhook(server, "/webhook", secret)</code>, добавляет
+    <code>GET /health</code>, при наличии <code>PUBLIC_URL</code> вызывает <code>setWebhook</code> и обрабатывает
+    <code>/start</code>, <code>/ping</code> и эхо текста. В <code>--demo</code> поднимает сервер на loopback,
+    отправляет <code>POST /webhook</code> с правильным и неверным секретом, проверяет <code>200</code>/<code>401</code>
+    и <code>/health</code>.</p>
+<pre><code>TELEGRAM_BOT_TOKEN="123456:ABC..." \
+WEBHOOK_SECRET="change-me" \
+PUBLIC_URL="https://bot.example.org" \
+./build/example_telegram_webhook_bot --host 0.0.0.0 --port 8080</code></pre>
+
+<h3>16.3. <code>examples/telegram_mini_app.cpp</code> + <code>telegram/mini_app/</code> — Mini App</h3>
+<p>Сервер:</p>
+<ul>
+    <li>отдаёт статику <code>index.html</code>, <code>styles.css</code>, <code>app.js</code> из
+        <code>telegram/mini_app/</code>;</li>
+    <li><code>GET /api/me</code> — возвращает проверенного пользователя, <code>start_param</code>,
+        <code>query_id</code>, <code>chat_instance</code>, <code>chat</code>, <code>auth_date</code>;</li>
+    <li><code>POST /api/feedback</code> — принимает <code>{"text": "...", "rating": 1..5}</code>, сохраняет в
+        памяти (демо) и возвращает <code>{"ok":true,"count":N}</code>;</li>
+    <li><code>GET /api/feedback</code> — последние 20 отзывов;</li>
+    <li>все <code>/api/*</code> требуют валидную <code>initData</code>, иначе <code>401</code>.</li>
+</ul>
+<p>Бот в том же процессе: команда <code>/start</code> присылает inline-кнопку <code>web_app</code> и
+    callback-кнопку, <code>/open</code> — reply-клавиатуру с <code>keyboard_button::mini_app</code>, при старте
+    устанавливается меню-кнопка <code>menu_button_web_app</code>, <code>on_web_app_data</code> отвечает на данные
+    <code>sendData</code>.</p>
+<p>Фронтенд описан в разделе 13.6; офлайн-проверка <code>--demo</code> проверяет отдачу всех трёх файлов,
+    <code>401</code> без заголовка, <code>200</code> с подписанной <code>initData</code>, разбор
+    <code>user</code>/<code>start_param</code>, сохранение отзыва, отказ при подменённой <code>initData</code> и
+    список отзывов.</p>
+</section>
+
+<section class="chapter page-break" id="s17">
+<h2><span class="num">17.</span> Справочник API</h2>
+<h3>Основные классы и функции</h3>
+<table>
+    <tr><th>Имя</th><th>Краткое описание</th></tr>
+    <tr><td><code>api::create(executor, token, api_options = {})</code></td><td>Создаёт клиент Bot API
+        (<code>shared_ptr</code>).</td></tr>
+    <tr><td><code>api::async_call(method, params, cb)</code></td><td>Любой метод Bot API с JSON-параметрами.</td></tr>
+    <tr><td><code>api::async_call(method, params, timeout, cb)</code></td><td>То же с явным таймаутом.</td></tr>
+    <tr><td><code>api::async_call_multipart(method, params, files, cb)</code></td><td>Метод с
+        <code>multipart/form-data</code>.</td></tr>
+    <tr><td><code>bot::create(executor, token, api_options = {})</code><br><code>bot::create(executor, api)</code></td>
+        <td>Создаёт бота (с собственным API-клиентом или с готовым).</td></tr>
+    <tr><td><code>bot::start_polling(polling_options = {})</code><br><code>bot::stop_polling()</code></td>
+        <td>Запуск/остановка long polling.</td></tr>
+    <tr><td><code>bot::async_dispatch(update, done = {})</code></td><td>Маршрутизация одного обновления.</td></tr>
+    <tr><td><code>bot::attach_webhook(server, path = "/webhook", secret = {})</code></td><td>Webhook-маршрут на
+        <code>http_server</code>.</td></tr>
+    <tr><td><code>mini_app::validate_init_data(raw, token, options = {})</code></td><td>Проверка HMAC-SHA256;
+        возвращает <code>validation_result{error, data}</code>.</td></tr>
+    <tr><td><code>mini_app::verify_init_data_signature(raw, public_key_hex, options = {})</code></td><td>Проверка
+        Ed25519-подписи <code>signature</code>.</td></tr>
+    <tr><td><code>mini_app::form_decode(text)</code>, <code>form_encode(text)</code></td><td>Кодирование и
+        декодирование <code>application/x-www-form-urlencoded</code>.</td></tr>
+    <tr><td><code>http_server::create(executor, options = {})</code></td><td>Асинхронный HTTP-сервер.</td></tr>
+    <tr><td><code>http_server::add_route(method, path, handler)</code></td><td>Маршрут
+        <code>(request, respond)</code>.</td></tr>
+    <tr><td><code>http_server::serve_static(prefix, directory)</code></td><td>Раздача файлов каталога.</td></tr>
+    <tr><td><code>http_server::async_start(cb(error, port))</code>, <code>stop()</code></td><td>Запуск и
+        остановка сервера (порт 0 — свободный порт).</td></tr>
+    <tr><td><code>http_client::create(executor, http_client_options = {})</code></td><td>Низкоуровневый
+        HTTP/HTTPS-клиент (используется <code>api</code> и примерами).</td></tr>
+</table>
+
+<h3>Коды ошибок <code>telegram::errc</code></h3>
+<table>
+    <tr><th>Значение</th><th>Когда возникает</th></tr>
+    <tr><td><code>api_error</code></td><td>Ответ Bot API <code>ok: false</code> (<code>api_code</code>,
+        <code>description</code>, <code>parameters</code>).</td></tr>
+    <tr><td><code>http_error</code></td><td>HTTP-статус не 2xx и тело не является JSON-ошибкой Bot API.</td></tr>
+    <tr><td><code>invalid_response</code></td><td>Тело ответа не JSON/не объект или имеет неожиданный тип.</td></tr>
+    <tr><td><code>invalid_base_url</code></td><td>Некорректный <code>base_url</code>.</td></tr>
+    <tr><td><code>empty_token</code></td><td>Пустой токен бота.</td></tr>
+    <tr><td><code>request_timeout</code></td><td>Запрос не завершился за отведённое время.</td></tr>
+    <tr><td><code>payload_too_large</code></td><td>Тело ответа превышает лимит.</td></tr>
+    <tr><td><code>server_error</code></td><td>Ошибка HTTP-сервера.</td></tr>
+</table>
+
+<h3>Коды ошибок <code>mini_app::errc</code></h3>
+<table>
+    <tr><th>Значение</th><th>Причина</th></tr>
+    <tr><td><code>malformed_query</code></td><td>Пустая строка, дубликат поля, некорректный <code>%XX</code>,
+        отсутствие <code>=</code>.</td></tr>
+    <tr><td><code>missing_hash</code>, <code>invalid_hash</code></td><td>Нет поля <code>hash</code> / неверный
+        формат или HMAC не совпал.</td></tr>
+    <tr><td><code>empty_token</code></td><td>Пустой токен бота.</td></tr>
+    <tr><td><code>missing_auth_date</code>, <code>expired</code>, <code>auth_date_in_future</code></td>
+        <td>Проверка срока действия <code>auth_date</code>.</td></tr>
+    <tr><td><code>invalid_field_json</code></td><td>Поле <code>user</code>/<code>receiver</code>/<code>chat</code>
+        или <code>can_send_after</code> не разбирается.</td></tr>
+    <tr><td><code>missing_signature</code>, <code>invalid_signature</code></td><td>Проверка Ed25519 сторонней
+        подписи.</td></tr>
+</table>
+</section>
+
+<section class="chapter page-break" id="s18">
+<h2><span class="num">18.</span> Частые вопросы и ограничения</h2>
+<h4>Почему не приходят обновления?</h4>
+<p>Проверьте, что не установлен webhook (<code>client-&gt;delete_webhook(true)</code>), токен верный, а сеть
+    пропускает <code>api.telegram.org:443</code>. Ошибки придут в <code>on_polling_error</code>.</p>
+
+<h4>Как отвечать в группе на <code>/start@MyBot</code>?</h4>
+<p>Вызовите <code>my_bot-&gt;set_username("MyBot")</code> один раз после создания — команды, адресованные другим
+    ботам, попадут в <code>on_text</code>/<code>on_message</code>, а не в <code>on_command</code>.</p>
+
+<h4>Можно ли запускать несколько <code>io_context</code>-потоков?</h4>
+<p>Да. Все объекты библиотеки используют strand и не требуют внешних мьютексов. Обработчики одного бота и одного
+    HTTP-клиента вызываются последовательно; разные боты на разных strand могут работать параллельно.</p>
+
+<h4>Почему Mini App возвращает 401 в браузере?</h4>
+<p>В обычном браузере нет <code>Telegram.WebApp.initData</code>. Откройте приложение из Telegram или передайте
+    валидную строку <code>initData</code> в заголовке <code>X-Telegram-Init-Data</code> при тестировании (как это
+    делает <code>--demo</code>).</p>
+
+<h4>Нужен ли HTTPS для Mini App и webhook?</h4>
+<p>Да, Telegram открывает Mini App и вызывает webhook только по HTTPS. <code>http_server</code> — HTTP-сервер;
+    используйте reverse proxy (nginx/Caddy) с TLS или туннель (ngrok/cloudflared) для разработки. Long polling
+    работает без входящего HTTPS.</p>
+
+<h4>Как отправить файл больше памяти?</h4>
+<p>Методы <code>send_*_upload</code> принимают <code>std::string</code> с байтами; для очень больших файлов
+    используйте локальный Bot API сервер (<code>api_options::base_url = "http://127.0.0.1:8081"</code>) и
+    <code>file_id</code>/URL либо потоковую загрузку собственным кодом.</p>
+
+<h4>Ограничения текущей реализации</h4>
+<ul>
+    <li><code>http_server</code> не поддерживает TLS и <code>Transfer-Encoding: chunked</code> в запросах, отвечает
+        одним запросом на соединение (<code>Connection: close</code>) и читает статику синхронно — рассчитан на
+        небольшие Mini App-ассеты и webhook за reverse proxy.</li>
+    <li>Типизированы основные сущности Bot API; остальные поля доступны через <code>update::raw</code> и
+        <code>async_call</code>.</li>
+    <li>Медиагруппы и платежи представлены базовыми полями (<code>media_group_id</code>,
+        <code>pre_checkout_query</code>); для сложных сценариев используйте <code>async_call</code>.</li>
+    <li>Проверка <code>initData</code> не кэширует результат: вынесите валидацию в middleware вашего HTTP-слоя,
+        если нагрузка высока.</li>
+</ul>
+
+<div class="callout"><strong>Итог.</strong> Для минимального бота достаточно <code>#include &lt;ashprenger/telegram.hpp&gt;</code>,
+    <code>bot::create</code> и <code>start_polling()</code>. Для Mini App добавьте маршруты <code>/api/*</code> с
+    <code>mini_app::validate_init_data</code>, раздайте статику через <code>http_server::serve_static</code> и
+    покажите кнопку <code>mini_app</code> — пример целиком лежит в
+    <code>examples/telegram_mini_app.cpp</code> и <code>telegram/mini_app/</code>.</div></section>
+
+<section class="chapter page-break" id="s19">
+<h2><span class="num">19.</span> Упрощённый слой API: обзор</h2>
+<p>Помимо базового асинхронного ядра в библиотеке есть дополнительный эргономичный слой. Он не заменяет и не
+    ломает существующие <code>api</code>, <code>bot</code>, <code>http_server</code> и callback-сигнатуры — все
+    возможности аддитивны. Идея взята из сильных сторон <code>tgbot-cpp</code> (короткие вызовы, файлы с диска и
+    скачивание, команды/меню, простой запуск), но без блокирующего ядра по умолчанию и без 58 тысяч строк
+    сгенерированного кода.</p>
+<table>
+    <tr><th>Уровень</th><th>Заголовки</th><th>Когда использовать</th></tr>
+    <tr><td>Ядро</td><td><code>api.hpp</code>, <code>bot.hpp</code>, <code>http_server.hpp</code>,
+        <code>mini_app.hpp</code></td><td>Полный контроль, нестандартные сценарии, высокая нагрузка, свои
+        обработчики ошибок.</td></tr>
+    <tr><td>Удобный асинхронный слой</td><td><code>builders.hpp</code>, <code>args.hpp</code>,
+        <code>files.hpp</code>, <code>mini_app_http.hpp</code>, <code>dialog.hpp</code>, <code>l10n.hpp</code>,
+        <code>user_cache.hpp</code>, <code>mock_bot_api.hpp</code></td><td>Повседневная разработка ботов: меньше
+        церемонии, те же strand и <code>telegram::error</code>.</td></tr>
+    <tr><td>Опциональные адаптеры</td><td><code>awaitable.hpp</code>, <code>sync.hpp</code></td>
+        <td>Корутины C++20 (<code>co_await</code>) или простые скрипты/миграция с tgbot-cpp, где удобен блокирующий
+        вызов.</td></tr>
+</table>
+<div class="callout"><strong>Главное правило.</strong> Асинхронный слой — рекомендуемый по умолчанию. Блокирующий
+    <code>sync</code> — явный opt-in для скриптов и утилит; из обработчиков <code>sync::bot</code> вызывать
+    блокирующие методы нельзя (адаптер бросает <code>std::logic_error</code> вместо deadlock), там используются
+    <code>ctx.reply()</code>, <code>ctx.reply_html()</code> и другие асинхронные хелперы.</div>
+</section>
+
+<section class="chapter page-break" id="s20">
+<h2><span class="num">20.</span> Хелперы контекста, билдеры и send_options</h2>
+<h3>Действия контекста</h3>
+<pre><code>my_bot-&gt;on_command("start", [](const message_context&amp; ctx,
+                            const std::vector&lt;std::string&gt;&amp; args) {
+    ctx.reply_html("Привет, &lt;b&gt;" + (ctx.msg.from ? ctx.msg.from-&gt;first_name : "друг") + "&lt;/b&gt;!");
+    ctx.typing();                                   // sendChatAction "typing"
+    auto copy = ctx.message_copy();                 // shared_ptr&lt;const message&gt; — живёт после выхода
+    auto upd  = ctx.update_copy();                  // shared_ptr&lt;const update&gt;
+    // ctx.chat_id(), ctx.user_id(), ctx.is_private(), ctx.text(), ctx.language_code()
+    ctx.edit_text("Новый текст", send_options{}.html());
+    ctx.delete_message();
+    ctx.send_mini_app_button("Откройте приложение:", "🚀 Открыть", "https://example.org/app", false);
+});</code></pre>
+<p>Для <code>callback_context</code>: <code>answer_toast("Сохранено")</code> (без alert),
+    <code>answer_alert("Ошибка")</code> (с alert), <code>edit_text(...)</code> (в том числе для
+    <code>inline_message_id</code>), <code>delete_message()</code>, <code>typing()</code>, <code>data()</code>,
+    <code>chat_id()</code>, <code>user_id()</code>, <code>message_copy()</code>, <code>update_copy()</code>. Для
+    <code>web_app_context</code>: <code>payload()</code>/<code>text()</code> (строка <code>data</code>),
+    <code>reply_html</code>, <code>reply_markdown</code>, копии, <code>tr()</code>. Для <code>inline_context</code>:
+    <code>query_copy()</code>, <code>update_copy()</code>, <code>user_id()</code>, <code>tr()</code>.</p>
+
+<h3>Fluent <code>send_options</code> и <code>parse_mode</code></h3>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+using namespace ashprenger::telegram;
+
+inline_keyboard_markup keyboard;
+keyboard.add_row({
+    builders::callback_button("Да", "yes"),
+    builders::web_app_button("Открыть", "https://example.org/app")
+});
+
+link_preview_options preview;
+preview.is_disabled = true;
+reply_parameters reply;
+reply.message_id = 123;
+reply.quote = "цитата";
+
+send_options options;
+options.html()
+       .silent()
+       .protect()
+       .reply_to(123)
+       .thread(7)
+       .markup(keyboard)
+       .link_preview(preview)
+       .reply(reply)
+       .param("custom_param", "value");
+
+ctx.reply("&lt;b&gt;Привет&lt;/b&gt;", options);
+// или коротко:
+ctx.reply("Привет", send_options{}.parse(parse_mode::html).markup(keyboard));</code></pre>
+<p>Доступные методы: <code>html()</code>, <code>markdown()</code>, <code>markdown_v2()</code>,
+    <code>parse(parse_mode)</code> (enum <code>parse_mode::none/html/markdown/markdown_v2</code>),
+    <code>silent()</code>, <code>protect()</code>, <code>disable_preview()</code>, <code>reply_to(id)</code>,
+    <code>thread(id)</code>, <code>markup(keyboard|json)</code>, <code>link_preview()</code>, <code>reply()</code>,
+    <code>param(name, value)</code> (произвольное поле в <code>extra</code>).</p>
+
+<h3>Билдеры и результаты inline-режима</h3>
+<pre><code>using namespace ashprenger::telegram;
+auto kb = builders::inline_keyboard({
+    {builders::callback_button("👍", "like"), builders::url_button("Сайт", "https://example.org")},
+    {builders::web_app_button("Mini App", "https://example.org/app")}
+});
+auto reply_kb = builders::reply_keyboard({
+    {builders::text_button("Текст"), builders::contact_button("Контакт")},
+    {builders::location_button("Гео"), builders::reply_web_app_button("App", "https://example.org/app")}
+});
+
+json::array results;
+results.push_back(builders::inline_result::article("id1", "Заголовок", "Текст сообщения", "Описание",
+    parse_mode::html));
+results.push_back(builders::inline_result::photo("id2", "https://example.org/photo.jpg"));
+ctx.answer(std::move(results));</code></pre>
+<p><code>builders::callback_button</code> проверяет длину <code>callback_data</code> (1..64 байта) и бросает
+    <code>std::invalid_argument</code> при ошибке — раньше, чем Telegram вернёт 400. Модели получили удобные методы:
+    <code>message::chat_id()</code>, <code>sender_id()</code>, <code>is_private()</code>,
+    <code>text_or_empty()</code>, <code>document_file_id()</code>, <code>photo_best()</code>,
+    <code>photo_file_id()</code>, а <code>update::user()</code> и <code>update::chat_id()</code> дают автора и чат
+    для всех основных типов обновлений. Добавлены <code>bot_command</code> и <code>chat_member</code>.</p>
+</section>
+
+<section class="chapter page-break" id="s21">
+<h2><span class="num">21.</span> Args-структуры, новые методы и генератор</h2>
+<p>Для частых методов можно использовать именованные агрегаты с designated initializers (C++20) вместо длинных
+    позиционных списков:</p>
+<pre><code>send_message_args args;
+args.chat_id = chat_id(42);                       // или chat_id("@channel")
+args.text = "&lt;b&gt;Привет&lt;/b&gt;";
+args.parse_mode = parse_mode_name(parse_mode::html);
+args.reply_to_message_id = 123;
+args.reply_markup = keyboard.to_json();
+args.extra.set("custom_flag", true);
+tg-&gt;send_message(args, [](const error&amp; err, const message&amp; msg) { /* ... */ });
+
+// edits и удаление:
+tg-&gt;edit_message_text(edit_message_text_args{.chat_id = chat_id(42), .message_id = 10,
+    .text = "Новый текст", .parse_mode = "HTML"}, callback);
+tg-&gt;delete_message(delete_message_args{.chat_id = chat_id(42), .message_id = 10});
+
+// webhook, меню, команды:
+set_webhook_args webhook;
+webhook.url = "https://example.org/webhook";
+webhook.secret_token = "secret";
+webhook.allowed_updates = {"message", "callback_query"};
+webhook.extra.set("max_connections", 40);
+tg-&gt;set_webhook(webhook, cb);
+
+tg-&gt;set_my_commands({{"start", "Запуск"}, {"help", "Справка"}}, "ru", cb);
+tg-&gt;set_chat_menu_button(set_chat_menu_button_args{
+    .chat_id = 42, .menu_button = menu_button_web_app{"App", {"https://e.org/app"}}.to_json()});</code></pre>
+<p>В <code>args.hpp</code> также есть <code>send_photo_args</code>, <code>send_document_args</code>,
+    <code>send_chat_action_args</code>, <code>answer_callback_query_args</code>, <code>answer_inline_query_args</code>,
+    <code>copy_message_args</code>, <code>send_media_group_args</code>, <code>set_my_commands_args</code>,
+    <code>ban_chat_member_args</code>, <code>get_chat_member_args</code>, <code>get_chat_args</code>,
+    <code>pin_chat_message_args</code>, а также <code>link_preview_options</code>,
+    <code>reply_parameters</code>, <code>input_media</code> и <code>upload_media</code>.</p>
+<h3>Новые типизированные методы <code>api</code></h3>
+<ul>
+    <li><code>send_media_group(args, cb(error, vector&lt;message&gt;))</code> и
+        <code>send_media_group_upload(chat_id, vector&lt;upload_media&gt;, ...)</code> (локальные файлы через
+        <code>attach://file0</code>);</li>
+    <li><code>copy_message(args, cb(error, int64_t message_id))</code>;</li>
+    <li><code>set_my_commands(vector&lt;bot_command&gt;/initializer_list)</code>, <code>get_my_commands(cb)</code>;</li>
+    <li><code>get_chat</code>, <code>get_chat_member</code>, <code>ban_chat_member</code>,
+        <code>unban_chat_member</code>, <code>pin_chat_message</code>, <code>unpin_chat_message</code>;</li>
+    <li>перегрузки <code>delete_message</code> и <code>send_chat_action</code> для строкового
+        <code>@username</code>.</li>
+</ul>
+<h3>Компактный генератор методов</h3>
+<p>Для методов без ручной обёртки добавлен генератор <code>tools/generate_telegram_api.py</code> (только стандартная
+    библиотека Python, без PyYAML). Он читает компактную схему <code>tools/telegram_api_schema.yaml</code> и пишет
+    <code>include/ashprenger/telegram/generated_methods.hpp</code>:</p>
+<pre><code>python3 tools/generate_telegram_api.py     tools/telegram_api_schema.yaml     include/ashprenger/telegram/generated_methods.hpp
+
+# использование сгенерированного метода:
+generated::send_poll_args poll;
+poll.chat_id = chat_id(42);
+poll.question = "Вопрос?";
+poll.options = {"Да", "Нет"};
+poll.is_anonymous = true;
+generated::send_poll(tg, poll, [](const error&amp; err, const json::value&amp; result) { /* ... */ });</code></pre>
+<p>Формат схемы простой: метод и поля <code>name: type</code>, знак <code>?</code> делает поле опциональным (типы:
+    <code>string</code>, <code>int64</code>, <code>int</code>, <code>bool</code>, <code>double</code>,
+    <code>chat_ref</code>, <code>string_list</code>, <code>json</code>). По умолчанию сгенерировано 14 методов:
+    <code>sendPoll</code>, <code>sendLocation</code>, <code>sendContact</code>, <code>sendDice</code>,
+    <code>sendVenue</code>, <code>forwardMessage</code>, <code>copyMessages</code>, <code>setChatTitle</code>,
+    <code>setChatDescription</code>, <code>getChatAdministrators</code>, <code>getChatMemberCount</code>,
+    <code>leaveChat</code>, <code>exportChatInviteLink</code>, <code>setChatPermissions</code>. Остальные методы
+    по-прежнему доступны через <code>async_call</code> — генератор расширяем по мере необходимости, без копирования
+    гигантского <code>Types.h</code>.</p>
+</section>
+
+<section class="chapter page-break" id="s22">
+<h2><span class="num">22.</span> Файлы: file_source, загрузка и скачивание</h2>
+<pre><code>const auto photo = file_source::from_path("images/cat.png");   // filename и MIME определяются автоматически
+tg-&gt;send_photo(42, photo, "Подпись", send_options{}.html(),
+    [](const error&amp; err, const message&amp; msg) { /* ... */ });
+
+const auto document = file_source::from_data("report.txt", bytes, "text/plain");
+send_document_args doc_args;
+doc_args.chat_id = chat_id(42);
+doc_args.media = document;             // variant&lt;string, file_source&gt;
+doc_args.caption = "Отчёт";
+tg-&gt;send_document(doc_args, callback);
+
+// media group с локальным файлом и file_id:
+std::vector&lt;upload_media&gt; media;
+media.push_back(upload_media::photo(file_source::from_path("a.jpg"), "первое"));
+media.push_back(upload_media::video(std::string("video-file-id"), "второе"));
+tg-&gt;send_media_group_upload(chat_id(42), std::move(media), {}, false, callback);</code></pre>
+<p>Файл из <code>from_path</code> читается в фоновом рабочем потоке API-клиента, а не в потоке
+    <code>io_context</code>, поэтому чтение с диска не блокирует обработку других запросов. <code>send_photo</code>
+    / <code>send_document</code> также имеют перегрузки с <code>message_cb</code> третьим аргументом.</p>
+<pre><code>tg-&gt;download_file("docs/a.txt", [](const error&amp; err, const std::string&amp; data) {
+    if (!err) std::cout &lt;&lt; data;
+});
+tg-&gt;download_file_to_path("docs/a.txt", "downloads/a.txt", [](const error&amp; err, bool ok) { /* ... */ });
+tg-&gt;download_file_by_id(file_id, [](const error&amp; err, const std::string&amp; data) { /* getFile + download */ });</code></pre>
+<div class="callout note"><strong>Память и размеры.</strong> Файл читается целиком в память в фоновом потоке; для
+    очень больших файлов (>50 МБ) используйте локальный Bot API сервер и <code>file_id</code>/URL. Запись
+    <code>download_file_to_path</code> выполняется в callback'е на strand API-клиента.</div>
+</section>
+
+<section class="chapter page-break" id="s23">
+<h2><span class="num">23.</span> Роутер: слушатели, фильтры, middleware</h2>
+<h3>Несколько обработчиков и отписка</h3>
+<pre><code>const auto id1 = my_bot-&gt;add_command("stats", [](const message_context&amp; ctx, const auto&amp;) {
+    ctx.reply("stats handler 1");
+});
+const auto id2 = my_bot-&gt;add_command("stats", [](const message_context&amp; ctx, const auto&amp;) {
+    ctx.reply("stats handler 2");
+}, "Показать статистику");        // описание для set_commands_from_handlers
+
+my_bot-&gt;off(id1);                  // удалить один слушатель; on_command("stats", h) по-прежнему заменяет все
+my_bot-&gt;off(id2);</code></pre>
+<p>Все методы регистрации возвращают <code>subscription_id</code> (кроме совместимых перегрузок без возврата —
+    теперь <code>on_text</code>, <code>on_message</code>, <code>on_web_app_data</code>, <code>on_callback_query</code>,
+    <code>on_inline_query</code>, <code>on_update</code>, <code>on_polling_error</code>,
+    <code>on_handler_error</code> тоже возвращают id). <code>off(id)</code> работает для любого из них, а также для
+    <code>add_command</code>, callback-фильтров и middleware.</p>
+<h3>Маршрутизация callback_data</h3>
+<pre><code>my_bot-&gt;on_callback("like", [](const callback_context&amp; ctx) {
+    ctx.answer_toast("Спасибо!");
+});
+my_bot-&gt;on_callback_prefix("vote:", [](const callback_context&amp; ctx) {
+    ctx.answer_alert("Голос: " + ctx.data());
+});
+my_bot-&gt;on_callback_regex("^page:([0-9]+)$", [](const callback_context&amp; ctx) {
+    ctx.answer_toast("Страница " + ctx.data().substr(5));
+});
+my_bot-&gt;on_callback_query([](const callback_context&amp; ctx) {   // общий fallback
+    ctx.answer("Неизвестная кнопка");
+});</code></pre>
+<p>Фильтры выполняются в порядке регистрации до общего <code>on_callback_query</code>; если подошёл хотя бы один
+    фильтр, общий обработчик не вызывается. Все подошедшие фильтры (например, точный и префиксный) будут вызваны.
+    Регулярное выражение проверяется через <code>std::regex_match</code> по всей строке данных; некорректный
+    шаблон бросает <code>std::invalid_argument</code> при регистрации.</p>
+<h3>Middleware</h3>
+<pre><code>my_bot-&gt;use([&amp;](middleware_context&amp; ctx, const std::function&lt;void()&gt;&amp; next) {
+    std::cout &lt;&lt; "update " &lt;&lt; ctx.source.update_id &lt;&lt; '
+';
+    next();                                  // передать следующему middleware или роутеру
+});
+
+my_bot-&gt;use([&amp;](middleware_context&amp; ctx, const std::function&lt;void()&gt;&amp; next) {
+    if (ctx.msg &amp;&amp; ctx.msg-&gt;text &amp;&amp; *ctx.msg-&gt;text == "/blocked") return;  // не вызываем next — consume
+    next();
+});</code></pre>
+<p><code>middleware_context</code> содержит <code>source</code>, <code>msg</code>, <code>query</code>,
+    <code>inline_query</code>, <code>web_app_data</code>, <code>tg</code> (<code>api&amp;</code>). <code>next()</code>
+    нужно вызывать синхронно; исключение в middleware перехватывается и передаётся в
+    <code>on_handler_error</code>. Middleware идеально подходит для логирования, rate limit, блокировки спама,
+    загрузки сессии и диалогов.</p>
+</section>
+
+<section class="chapter page-break" id="s24">
+<h2><span class="num">24.</span> Команды, меню и lifecycle</h2>
+<pre><code>my_bot-&gt;on_command("start", "Запустить бота", handler);
+my_bot-&gt;add_command("help", handler, "Показать справку");
+
+// список команд целиком (с языком) или из описаний обработчиков:
+my_bot-&gt;set_commands({{"start", "Запустить"}, {"help", "Справка"}}, "ru");
+my_bot-&gt;set_commands_from_handlers("en");
+
+// кнопка меню бота с Mini App:
+my_bot-&gt;set_mini_app_menu("Открыть приложение", "https://example.org/app");</code></pre>
+<pre><code>// вместо deleteWebhook + getMe + set_username + start_polling вручную:
+polling_options polling;
+polling.updates.timeout_seconds = 30;
+polling.updates.allowed_updates = {"message", "callback_query"};
+my_bot-&gt;start_polling_clean(polling, [](const error&amp; err) {
+    if (err) std::cerr &lt;&lt; "start_polling_clean: " &lt;&lt; err.message() &lt;&lt; '
+';
+});
+
+// запуск с обработкой SIGINT/SIGTERM (останавливает polling):
+run_bot(io, my_bot);                     // сигналы по умолчанию {SIGINT, SIGTERM}, 1 поток
+run_bot(io, my_bot, {SIGINT}, 4);        // 4 рабочих потока io_context</code></pre>
+<p><code>set_commands</code>/<code>set_mini_app_menu</code> сообщают об ошибке API в callback (если передан) и в
+    <code>on_polling_error</code>; <code>start_polling_clean</code> вызывает <code>deleteWebhook(true)</code>,
+    <code>getMe</code> (чтобы автоматически заполнить username для фильтра <code>/cmd@OtherBot</code>) и затем
+    <code>start_polling</code>. <code>run_bot</code> возвращается, когда у <code>io_context</code> не осталось работы
+    или пришёл сигнал.</p>
+</section>
+
+<section class="chapter page-break" id="s25">
+<h2><span class="num">25.</span> Mini App HTTP: guard, CORS, статика</h2>
+<h3>Защищённые маршруты одной строкой</h3>
+<pre><code>// Проверяет X-Telegram-Init-Data / Authorization: tma, при ошибке отвечает 401 JSON,
+// передаёт в handler проверенные initData с user, chat, start_param, ...
+server.add_route("GET", "/api/me", mini_app::with_user(token,
+    [](const http_request&amp; req, const mini_app::init_data&amp; data,
+       http_server::respond_cb respond) {
+        respond(http_response::json(200, json::object{
+            {"ok", true}, {"user", data.user-&gt;to_json()},
+            {"start_param", data.start_param.value_or("")}
+        }));
+    }));
+
+// свои опции (max_age, часы и т. д.):
+server.add_route("POST", "/api/feedback",
+    mini_app::with_user(token, options, [](const http_request&amp; req,
+        const mini_app::init_data&amp; data, http_server::respond_cb respond) { /* ... */ }));
+
+// статика, кнопки и меню:
+mini_app::serve(server, "/", "telegram/mini_app");
+auto kb_button = mini_app::web_app_button("Открыть", "https://example.org/app");
+auto reply_button = mini_app::reply_web_app_button("Открыть", "https://example.org/app");
+mini_app::set_menu_button(tg, "Открыть приложение", "https://example.org/app");
+
+// разбор вручную:
+const auto auth = mini_app::authenticate(req, token, options);
+if (!auth) respond(mini_app::unauthorized(401, auth.error.message()));</code></pre>
+<p><code>mini_app::authenticate_request</code> возвращает <code>validation_result</code> от
+    <code>validate_init_data</code> (ошибка <code>mini_app::errc::missing_init_data</code>, если заголовка нет),
+    <code>mini_app::authenticate</code> дополнительно требует наличие <code>user</code>. Ошибки 400 удобно
+    формировать через <code>mini_app::unauthorized(400, "...")</code> и <code>mini_app::error_json</code>.
+    <code>mini_app::article(...)</code> — короткая обёртка для inline-результата статьи.</p>
+<h3>Возможности <code>http_server</code></h3>
+<pre><code>http_server_options opts;
+opts.port = 8080;
+opts.cors_enabled = true;                 // Access-Control-Allow-* и OPTIONS -&gt; 204
+auto server = http_server::create(io.get_executor(), opts);
+
+server.use([](const http_request&amp; req, const http_server::respond_cb&amp; respond,
+              const std::function&lt;void()&gt;&amp; next) {
+    // логирование/проверка заголовка; respond(...) без next() прерывает цепочку
+    next();
+});
+server.add_route_prefix("GET", "/prefix/", [](const http_request&amp; req, http_server::respond_cb respond) {
+    respond(http_response::json(200, json::object{{"ok", true}, {"path", req.path}}));
+});
+
+// потоковая отдача файла (64 КиБ чанками, без чтения целиком в память):
+server.add_route("GET", "/download", [](const http_request&amp;, http_server::respond_cb respond) {
+    respond(http_response::file(200, "path/to/file.zip", "application/zip"));
+});
+server.serve_static("/files", "/var/www/files");   // статика теперь тоже потоковая</code></pre>
+<p>В <code>http_client_response</code> добавлена карта <code>headers</code> (имена в нижнем регистре), поэтому
+    удобно проверять <code>CORS</code>, <code>Content-Type</code>, <code>Content-Length</code> и свои заголовки.
+    <code>http_server_options</code>: <code>cors_enabled</code>, <code>cors_allow_origin</code>,
+    <code>cors_allow_methods</code>, <code>cors_allow_headers</code>. <code>add_route_prefix</code> используется и
+    в публичном mock-сервере.</p>
+</section>
+
+<section class="chapter page-break" id="s26">
+<h2><span class="num">26.</span> Корутины awaitable и sync-адаптер</h2>
+<h3>C++20 корутины: <code>telegram/awaitable.hpp</code></h3>
+<pre><code>#include &lt;ashprenger/telegram/awaitable.hpp&gt;
+#include &lt;boost/asio/co_spawn.hpp&gt;
+
+asio::awaitable&lt;void&gt; handle_start(const std::shared_ptr&lt;api&gt;&amp; tg, std::int64_t chat_id) {
+    const awaitable::api client(tg);
+    const user me = co_await client.get_me();
+    const message sent = co_await client.send_message(chat_id(chat_id), "Привет!",
+        send_options{}.html());
+    co_await client.send_chat_action(chat_id(chat_id), "typing");
+    const bool deleted = co_await client.delete_message(chat_id(chat_id), 10);
+    // ошибки API/сети бросаются как telegram::error_exception:
+    try {
+        (void) co_await client.call("sendMessage", json::object{{"chat_id", chat_id}, {"text", "x"}});
+    } catch (const error_exception&amp; e) {
+        std::cerr &lt;&lt; e.api_code() &lt;&lt; ": " &lt;&lt; e.what() &lt;&lt; '
+';
+    }
+}
+
+awaitable::spawn(io.get_executor(), [&amp;]() -&gt; asio::awaitable&lt;void&gt; {
+    co_await handle_start(tg, 42);
+}, [](std::exception_ptr err) { /* обработка исключения корутины */ });</code></pre>
+<p><code>awaitable::api</code> — тонкая обёртка над <code>shared_ptr&lt;api&gt;</code> с методами:
+    <code>get_me</code>, <code>call</code>, <code>call_multipart</code>, <code>get_updates</code>,
+    <code>send_message</code> (chat_ref/send_options и Args), <code>send_photo</code>, <code>send_document</code>,
+    <code>edit_message_text</code>, <code>delete_message</code>, <code>send_chat_action</code>,
+    <code>answer_callback_query</code>, <code>answer_inline_query</code>, <code>answer_web_app_query</code>,
+    <code>set_webhook</code>, <code>delete_webhook</code>, <code>set_chat_menu_button</code>,
+    <code>set_my_commands</code>, <code>get_file</code>, <code>get_chat</code>, <code>download_file</code>,
+    <code>copy_message</code>, <code>set_mini_app_menu</code>. Это полностью асинхронный код на том же
+    <code>io_context</code>, без скрытых потоков и блокировок. <code>awaitable::spawn</code> — удобный помощник над
+    <code>asio::co_spawn</code>.</p>
+<h3>Блокирующий адаптер: <code>telegram/sync.hpp</code></h3>
+<pre><code>#include &lt;ashprenger/telegram/sync.hpp&gt;
+
+// Скрипт без io_context на поверхности:
+telegram::sync::api client(token);
+const user me = client.get_me();                    // блокирует, при ошибке бросает error_exception
+const message msg = client.send_message(chat_id(42), "Привет!");
+client.set_my_commands({{"start", "Запуск"}});
+client.set_timeout(std::chrono::seconds(10));       // таймаут ожидания одного вызова
+auto data = client.download_file("docs/a.txt");
+
+// Бот в стиле tgbot-cpp:
+telegram::sync::bot bot(token);
+bot.on_command("start", [](const message_context&amp; ctx, const auto&amp;) {
+    ctx.reply_html("Привет!");                      // внутри обработчика — асинхронные ctx-хелперы
+});
+bot.start_polling_clean();
+bot.run();                                          // блокирует до SIGINT/SIGTERM или bot.stop()
+// из другого потока: bot.stop();</code></pre>
+<p><code>sync::api</code> можно создать и от готового <code>api_options</code> (локальный Bot API сервер, тестовый
+    mock). <code>sync::bot::api()</code> возвращает блокирующий клиент, использующий тот же фоновый поток.
+    Защита от deadlock: если вызвать блокирующий метод из потока <code>io_context</code> адаптера (например,
+    внутри обработчика <code>sync::bot</code>), будет брошено <code>std::logic_error</code> с пояснением — вместо
+    вечного ожидания. Поэтому в обработчиках используются <code>ctx.reply()</code>, <code>ctx.reply_html()</code>,
+    <code>ctx.answer_toast()</code> и т. д. <code>sync::bot</code> имеет <code>run(signals)</code>,
+    <code>stop()</code>, <code>start_polling</code>, <code>start_polling_clean</code>, <code>stop_polling</code>,
+    <code>on_*</code>/<code>add_command</code>/<code>use</code>/<code>off</code>, <code>set_commands</code>,
+    <code>set_mini_app_menu</code>.</p>
+<div class="callout warn"><strong>Когда не использовать sync.</strong> Не используйте <code>sync</code> в
+    высоконагруженных серверах, вебхук-обработчиках и там, где уже есть свой <code>io_context</code> — скрытый
+    поток и блокировка вызывающего потока могут стать узким местом. Основной путь — асинхронный слой или
+    <code>awaitable</code>.</div>
+</section>
+
+<section class="chapter page-break" id="s27">
+<h2><span class="num">27.</span> Диалоги, l10n, кэш и mock Bot API</h2>
+<h3>Диалоги (одношаговые вопросы)</h3>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+
+auto dialogs = dialog_manager::create(std::chrono::seconds(300));
+dialogs-&gt;attach(my_bot);                    // регистрирует middleware; вызывать до запуска polling
+
+my_bot-&gt;on_command("form", [&amp;](const message_context&amp; ctx, const auto&amp;) {
+    dialogs-&gt;ask(ctx, "Как вас зовут?", [&amp;](const message_context&amp; answer) {
+        answer.reply("Привет, " + answer.text() + "!");
+    });
+});
+// пока диалог ждёт, следующее не-командное сообщение этого чата уходит в handler и не попадает
+// в on_text/on_message; команды (/start, /cancel) продолжают работать.
+dialogs-&gt;waiting(42);                       // ждёт ли чат ответа
+dialogs-&gt;cancel(42);                        // отменить
+dialogs-&gt;size();                            // количество ожидающих диалогов (истёкшие удаляются)</code></pre>
+<p><code>ask(chat_id, prompt, handler, ttl)</code> сам отправляет <code>prompt</code> (если не пустой) через
+    <code>api</code> после <code>attach</code>; <code>ask(ctx, ...)</code> отправляет prompt как
+    <code>ctx.reply()</code>. TTL по умолчанию берётся из <code>create()</code> (300 секунд), его можно задать для
+    каждого вопроса. Диалоги хранятся в памяти процесса; для распределённых сервисов замените хранилище на своё
+    через middleware.</p>
+<h3>Локализация <code>l10n::catalog</code></h3>
+<pre><code>l10n::catalog catalog("en");
+catalog.add("en", "welcome", "Hello, {name}!")
+       .add("ru", "welcome", "Привет, {name}!")
+       .add_many("ru", {{"bye", "Пока"}, {"only_ru", "Только по-русски"}});
+
+// в обработчике язык берётся из from.language_code пользователя:
+my_bot-&gt;on_command("hello", [&amp;](const message_context&amp; ctx, const auto&amp;) {
+    ctx.reply(ctx.tr(catalog, "welcome", {{"name", "Анна"}}));
+});
+
+catalog.tr("ru-RU", "welcome", {{"name", "Анна"}});   // Привет, Анна!
+catalog.tr("de-DE", "welcome", {{"name", "Bob"}});    // fallback на en: Hello, Bob!
+catalog.tr("ru", "missing");                         // ключ "missing", если перевода нет</code></pre>
+<p>Нормализация языка обрезает регион (<code>ru-RU</code> → <code>ru</code>), затем используется fallback-язык
+    (по умолчанию <code>en</code>). Плейсхолдеры вида <code>{name}</code> заменяются значениями из
+    <code>initializer_list</code>.</p>
+<h3>Кэш пользователей <code>user_cache</code></h3>
+<pre><code>user_cache cache(std::chrono::seconds(3600));   // принимает и миллисекунды
+cache.remember(user);                          // или cache.remember(update) — сам найдёт from
+if (const auto info = cache.find(42)) {
+    std::cout &lt;&lt; info-&gt;display_name();
+}
+cache.contains(42); cache.erase(42); cache.clear(); cache.size(); cache.set_ttl(std::chrono::minutes(10));</code></pre>
+<p>Кэш потокобезопасен (внутренний мьютекс), поддерживает TTL и хранит <code>user</code> по <code>id</code>.
+    Удобно комбинировать с middleware: <code>cache.remember(ctx.source)</code> на каждом обновлении.</p>
+<h3>Публичный mock Bot API для тестов</h3>
+<pre><code>#include &lt;ashprenger/telegram.hpp&gt;
+using namespace ashprenger::telegram::testing;
+
+asio::io_context io;
+auto mock = mock_bot_api::create(io.get_executor(), "TEST_TOKEN");
+mock-&gt;on("getMe", [](const request_record&amp;) {
+    return json::value(json::parse_value(
+        R"({"id":1,"is_bot":true,"first_name":"Bot","username":"test_bot"})"));
+});
+mock-&gt;on("sendMessage", [](const request_record&amp; record) {
+    json::object msg;
+    msg.set("message_id", 1).set("date", 1)
+       .set("chat", json::object{{"id", 42}, {"type", "private"}})
+       .set("text", record.params.get&lt;std::string&gt;("text", ""));
+    return json::value(std::move(msg));
+});
+mock-&gt;on_error("failMethod", 429, "Too Many Requests", json::object{{"retry_after", 3}});
+mock-&gt;on_file("docs/a.txt", "file content");     // для download_file
+
+mock-&gt;start([&amp;](const error_code&amp; ec, std::uint16_t port) {
+    auto tg = mock-&gt;make_api(io.get_executor());  // base_url уже указывает на mock
+    auto my_bot = mock-&gt;make_bot(io.get_executor());
+    // ... асинхронные вызовы ...
+    mock-&gt;recorded();                           // все запросы: method, params, body, headers
+    mock-&gt;recorded("sendMessage");
+    mock-&gt;request_count("sendMessage");
+    mock-&gt;clear_records();
+});
+io.run();</code></pre>
+<p><code>mock_bot_api</code> слушает <code>127.0.0.1</code> на эфемерном порту (порт 0), принимает
+    <code>POST /bot&lt;token&gt;/&lt;method&gt;</code> и <code>GET /file/bot&lt;token&gt;/&lt;path&gt;</code>,
+    поддерживает <code>on(method, result_handler)</code>, <code>on_error(...)</code>,
+    <code>on_http(method, raw_handler)</code> (например, невалидный JSON или нестандартный HTTP-статус),
+    <code>on_file(path, content)</code>, <code>recorded()</code>, <code>clear_records()</code>,
+    <code>make_api(executor)</code>, <code>make_bot(executor)</code>. Им пользуются тесты самой библиотеки, он
+    подходит и для тестов пользовательских ботов без сети.</p>
+</section>
+
+<section class="chapter page-break" id="s28">
+<h2><span class="num">28.</span> Тесты и примеры нового слоя</h2>
+<p>Новый слой полностью покрыт тестами:</p>
+<ul>
+    <li><code>tests/telegram_extras_test.cpp</code> (CTest: <code>telegram_extras_unit</code>) — билдеры, модели,
+        l10n, кэш, file_source, Args-структуры и новые методы API, генератор (<code>generated::send_poll</code>),
+        multipart-загрузки из файла и из памяти, <code>send_media_group_upload</code>,
+        <code>download_file_to_path</code>/<code>download_file_by_id</code>, ошибка отсутствующего файла, контекстные
+        хелперы, callback-фильтры, middleware и <code>off()</code>, команды/меню/<code>start_polling_clean</code>,
+        <code>run_bot</code>, Mini App guard/CORS/middleware/префиксные маршруты/потоковая статика/защита от
+        traversal, <code>awaitable</code> (включая <code>error_exception</code>), <code>sync</code> (обычные вызовы,
+        ошибка API, таймаут, deadlock guard, run/stop), диалоги, l10n в контексте и сам <code>mock_bot_api</code>;</li>
+    <li><code>tests/telegram_test.cpp</code> (<code>telegram_unit</code>) — базовое ядро, как и раньше;</li>
+    <li>новый пример <code>examples/telegram_simplified_bot.cpp</code> с офлайн-режимом <code>--demo</code>
+        (CTest: <code>example_telegram_simplified_bot_demo</code>): middleware, l10n, callback-фильтры, диалог,
+        <code>set_commands_from_handlers</code>, <code>set_mini_app_menu</code> и <code>run_bot</code> — проверяется
+        против <code>mock_bot_api</code> без сети.</li>
+</ul>
+<pre><code>ctest --test-dir build --output-on-failure     # все тесты проекта
+./build/example_telegram_simplified_bot --demo
+# полный прогон под ASan/UBSan — как описано в разделе 15</code></pre>
+<div class="callout"><strong>Итог по новому слою.</strong> Пользователь может начать с простого кода в стиле
+    раздела 3, а по мере роста задачи подключать <code>send_options</code>-хелперы, Args-структуры, файлы,
+    middleware и диалоги. Если нужен <code>co_await</code> — подключается <code>awaitable.hpp</code>; если нужен
+    блокирующий скрипт или миграция с tgbot-cpp — <code>sync.hpp</code>. Ядро при этом остаётся тем же
+    асинхронным <code>ashprenger::telegram</code> на Boost.Asio.</div>
+</section>
+
+<div class="footer-note">ashprenger::telegram 0.1.0 · Alexander Shprenger · MIT License · сгенерировано из
+    <code>telegram/telegram_guide_ru.html</code>. Дополнительно: <code>docs/telegram.md</code> (краткая
+    англоязычная справка компонента).</div>
+</body>
+</html>
