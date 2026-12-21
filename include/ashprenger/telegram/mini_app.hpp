@@ -219,11 +219,15 @@ namespace ashprenger::telegram::mini_app {
             return result;
         }
 
-        // data_check_string: sorted fields without hash/signature, joined as "key=value" with '\n'
-        inline std::string check_string_from_fields(const std::map<std::string, std::string>& fields) {
+        // data_check_string: sorted fields joined as "key=value" with '\n'.
+        // Bot hash validation excludes only "hash" (the "signature" field, when present, is included);
+        // third-party Ed25519 validation excludes both "hash" and "signature".
+        inline std::string check_string_from_fields(const std::map<std::string, std::string>& fields,
+            const bool for_bot_hash = false) {
             std::string result;
             for (const auto& [key, value] : fields) {
-                if (key == "hash" || key == "signature") continue;
+                if (key == "hash") continue;
+                if (!for_bot_hash && key == "signature") continue;
                 if (!result.empty()) result.push_back('\n');
                 result.append(key);
                 result.push_back('=');
@@ -341,7 +345,7 @@ namespace ashprenger::telegram::mini_app {
             return result;
         }
         const std::string secret = ::ashprenger::telegram::detail::hmac_sha256("WebAppData", bot_token);
-        const std::string expected = ::ashprenger::telegram::detail::hmac_sha256(secret, detail::check_string_from_fields(parsed.fields));
+        const std::string expected = ::ashprenger::telegram::detail::hmac_sha256(secret, detail::check_string_from_fields(parsed.fields, true));
         if (!::ashprenger::telegram::detail::constant_time_equal(expected, *provided)) {
             result.error = make_error_code(errc::invalid_hash);
             return result;
