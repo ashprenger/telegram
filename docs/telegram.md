@@ -235,8 +235,6 @@ Examples (each has an offline `--demo` mode that is also a CTest test):
 * `examples/telegram_mini_app.cpp` — Mini App backend (static frontend + `/api/me`, `/api/feedback`), bot with inline
   button, reply keyboard button and menu button.
 
-The Russian PDF guide lives in `telegram/telegram_guide_ru.pdf` (source `telegram/telegram_guide_ru.html`).
-
 ## Ergonomic layer (simplified API)
 
 The core asynchronous API stays unchanged; the following helpers are additive.

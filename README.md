@@ -87,10 +87,7 @@ TELEGRAM_BOT_TOKEN="123456:ABC..." ./build/example_telegram_echo_bot
 
 More documentation:
 
-* [docs/telegram.md](docs/telegram.md) — component reference (English);
-* [telegram/telegram_guide_ru.pdf](telegram/telegram_guide_ru.pdf) — detailed Russian guide
-  ([source HTML](telegram/telegram_guide_ru.html));
-* [telegram/README.md](telegram/README.md) — Mini App frontend and guide build instructions.
+* [docs/telegram.md](docs/telegram.md) — component reference.
 
 ### Build and test
 
@@ -134,7 +131,7 @@ docs/                        component documentation
 examples/                    examples for every component (each with a --demo where useful)
 tests/                       unit tests, JSON corpus and the Telegram tests
 tools/                       Telegram Bot API code generator and its schema
-telegram/                    Russian guide (HTML + PDF) and the Mini App demo frontend
+telegram/                    Mini App demo frontend
 cmake/                       find_package(ashprenger) package config
 ```
 

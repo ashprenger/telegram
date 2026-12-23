@@ -151,10 +151,6 @@ install(TARGETS ${ASHPRENGER_COMPONENTS} EXPORT ashprengerTargets)
 # The license and the documents go with the headers: a bug report needs the version and the rules of the library
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR} FILES_MATCHING PATTERN "*.md")
-if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/telegram/telegram_guide_ru.pdf")
-    install(FILES telegram/telegram_guide_ru.pdf DESTINATION ${CMAKE_INSTALL_DOCDIR}/telegram)
-endif ()
-
 install(EXPORT ashprengerTargets
         NAMESPACE ashprenger::
         FILE ashprengerTargets.cmake
