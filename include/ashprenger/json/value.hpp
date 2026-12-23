@@ -715,8 +715,10 @@ namespace ashprenger::json {
         template <typename T> [[nodiscard]] T get(std::string_view key, T default_value) const;
         // The element as T; the default if there is no such index
         template <typename T> [[nodiscard]] T get(size_type index, T default_value) const;
-        // The member as T, nothing if there is no member, it is null, or it has another type (never throws)
-        template <typename T> [[nodiscard]] std::optional<T> try_get(std::string_view key) const;
+        // The member as T and a flag that is true only when the member exists but has another type (never throws)
+        template <typename T> [[nodiscard]] std::pair<std::optional<T>, bool> try_get(std::string_view key) const;
+        // The member as T; the default if there is no member; nothing if the member has another type than the default (never throws)
+        template <typename T> [[nodiscard]] std::optional<T> try_get_or(std::string_view key, T default_value) const;
         template <typename T> [[nodiscard]] std::optional<T> try_at(size_type index) const;
         // as<T>() or the default: for a value that is not of the type, for null and for a missing path
         template <typename T> [[nodiscard]] T value_or(T default_value) const;

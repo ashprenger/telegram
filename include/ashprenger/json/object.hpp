@@ -202,8 +202,10 @@ namespace ashprenger::json {
 
         // The member as T; the default if there is no member or it is null; error_type if it has another type
         template <typename T> [[nodiscard]] T get(std::string_view name, T default_value) const;
-        // The member as T, nothing if there is no member, it is null, or it has another type (never throws)
-        template <typename T> [[nodiscard]] std::optional<T> try_get(std::string_view name) const;
+        // The member as T and a flag that is true only when the member exists but has another type (never throws)
+        template <typename T> [[nodiscard]] std::pair<std::optional<T>, bool> try_get(std::string_view name) const;
+        // The member as T; the default if there is no member; nothing if the member has another type than the default (never throws)
+        template <typename T> [[nodiscard]] std::optional<T> try_get_or(std::string_view name, T default_value) const;
         // nullptr if there is no such member
         [[nodiscard]] const value* find_value(std::string_view name) const;
         [[nodiscard]] value* find_value(std::string_view name);
@@ -745,9 +747,18 @@ namespace ashprenger::json {
     }
 
     template <typename T>
-    std::optional<T> object::try_get(const std::string_view name) const {
+    std::pair<std::optional<T>, bool> object::try_get(const std::string_view name) const {
         const auto* member = find_value(name);
-        if (!member || member->is_null()) return std::nullopt;
+        if (!member) return {std::nullopt, false};
+        auto found = member->try_as<T>();
+        if (!found) return {std::nullopt, true};
+        return {std::move(found), false};
+    }
+
+    template <typename T>
+    std::optional<T> object::try_get_or(const std::string_view name, T default_value) const {
+        const auto* member = find_value(name);
+        if (!member) return std::optional<T>(std::move(default_value));
         return member->try_as<T>();
     }
 

@@ -103,13 +103,13 @@ namespace ashprenger::telegram {
 
         // Shortcut for the Telegram answer 429 Too Many Requests: parameters.retry_after
         [[nodiscard]] std::optional<int> retry_after() const {
-            if (parameters.is_object()) return parameters.try_get<int>("retry_after");
+            if (parameters.is_object()) return parameters.try_get<int>("retry_after").first;
             return std::nullopt;
         }
 
         // Shortcut for migrate_to_chat_id of a supergroup migration
         [[nodiscard]] std::optional<std::int64_t> migrate_to_chat_id() const {
-            if (parameters.is_object()) return parameters.try_get<std::int64_t>("migrate_to_chat_id");
+            if (parameters.is_object()) return parameters.try_get<std::int64_t>("migrate_to_chat_id").first;
             return std::nullopt;
         }
 

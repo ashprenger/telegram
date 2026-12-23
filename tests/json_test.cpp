@@ -174,9 +174,6 @@ namespace {
     // J2: the value that may be missing or of another type
     void default_tests() {
         const auto doc = json::parse_value(R"({"port": "587", "a": [10, "x"], "n": null})");
-        check(doc.try_get<int>("port") == std::nullopt, "try_get of another type");
-        check(doc.try_get<std::string>("port") == "587", "try_get");
-        check(doc.try_get<int>("missing") == std::nullopt && doc.try_get<int>("n") == std::nullopt, "try_get of null");
         check(doc.at("a").try_at<int>(0) == 10 && doc.at("a").try_at<int>(1) == std::nullopt, "try_at");
         check(doc.at("a").try_at<int>(9) == std::nullopt, "try_at out of the array");
         check(doc.value_or("port", 465) == 465, "value_or");
@@ -186,6 +183,25 @@ namespace {
         check(doc.at("a").get(0, -1) == 10 && doc.at("a").get(2, -1) == -1, "get(index, default)");
         throws<json::error_type>([&] { (void)doc.at("a").get(1, -1); }, "get(index) of another type");
         throws<json::error_type>([&] { (void)doc.get(0, -1); }, "get(index) of a non-array");
+
+        const auto [found, mismatch] = doc.try_get<std::string>("port");
+        check(found == "587" && !mismatch, "try_get: found");
+        const auto [wrong, mismatch_wrong] = doc.try_get<int>("port");
+        check(!wrong && mismatch_wrong, "try_get: another type");
+        const auto [missing, mismatch_missing] = doc.try_get<int>("missing");
+        check(!missing && !mismatch_missing, "try_get: no key");
+        const auto [null_value, mismatch_null] = doc.try_get<int>("n");
+        check(!null_value && mismatch_null, "try_get: null is another type");
+        const auto [not_object, mismatch_not_object] = json::parse_value("5").try_get<int>("port");
+        check(!not_object && !mismatch_not_object, "try_get: not an object");
+        check(doc.try_get_or<int>("port", 465) == std::nullopt, "try_get_or: another type");
+        check(doc.try_get_or<int>("missing", 465) == 465, "try_get_or: no key");
+        check(doc.try_get_or<std::string>("port", "465") == "587", "try_get_or: found");
+        check(doc.try_get_or<int>("n", 465) == std::nullopt, "try_get_or: null is another type");
+        json::object members;
+        members["x"] = 1;
+        check(members.try_get<std::string>("x").second, "object::try_get");
+        check(members.try_get_or<int>("y", 7) == 7, "object::try_get_or");
     }
 
     // J5 and J6: one family of the errors, the texts with the types and the path

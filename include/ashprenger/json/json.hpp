@@ -499,9 +499,15 @@ namespace ashprenger::json {
     }
 
     template <typename T>
-    std::optional<T> value::try_get(const std::string_view key) const {
-        if (type_ != t_object) return std::nullopt;
+    std::pair<std::optional<T>, bool> value::try_get(const std::string_view key) const {
+        if (type_ != t_object) return {std::nullopt, false};
         return object_ref().try_get<T>(key);
+    }
+
+    template <typename T>
+    std::optional<T> value::try_get_or(const std::string_view key, T default_value) const {
+        if (type_ != t_object) return std::optional<T>(std::move(default_value));
+        return object_ref().try_get_or<T>(key, std::move(default_value));
     }
 
     // ---------------------------------------------------------------- the text of a value any JSON parser can read

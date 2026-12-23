@@ -131,14 +131,19 @@ stored in the variant.
 ### The value that may be missing or of another type
 
 ```cpp
-std::optional<int> port = doc.try_get<int>("port");       // nothing: no member, null, or another type
 std::optional<int> first = doc.at("tags").try_at<int>(0);
 std::optional<int> maybe = doc.try_as<int>();             // the value itself
+std::pair<std::optional<int>, bool> port = doc.try_get<int>("port"); // bool: the key exists, but has another type
+std::optional<int> maybe_port = doc.try_get_or<int>("port", 465);    // default if no key, nothing if another type
 int port = doc.value_or("smtp.port", 465);                // by a path, too
 int second = doc.at("tags").get(1, "-");                  // by an index: the default only if there is no such element
 ```
 
-`try_*` never throws (an `error_type` inside becomes `std::nullopt`); `get` keeps the strict behaviour: a value of
+`try_get` returns `{value, false}` when the key exists with the asked type, `{std::nullopt, true}` when the key
+exists but has another type (`null` included), and `{std::nullopt, false}` when there is no such key. `try_get_or`
+returns the member when its type matches the type of the default, the default when the key is missing, and
+`std::nullopt` when the member has another type. `try_*` never throws (an `error_type` inside becomes
+`std::nullopt`); `get` keeps the strict behaviour: a value of
 another type is `error_type`, the default is only for a missing key, `null` or an index out of the array (a non-array
 value is `error_type` for `get(index, default)` as well).
 
